@@ -3,6 +3,14 @@ import AVFoundation
 import ServiceManagement
 import Speech
 
+extension PermissionState {
+    func recordingBlock(for backend: RecognitionBackend) -> String? {
+        guard microphoneAuthorized else { return "Microphone access is not authorized." }
+        if backend == .apple && !speechAuthorized { return "Speech Recognition is not authorized." }
+        return nil
+    }
+}
+
 final class RecordingSession {
     enum Destination { case dictation, practice }
     enum Outcome: Equatable {
@@ -74,6 +82,7 @@ final class AppModel: ObservableObject {
     }
 
     var onStatusChanged: ((AppStatus) -> Void)?
+    var onRecordingHUD: ((RecordingHUD) -> Void)?
     var onHotkeyChanged: ((String) -> Void)?
     var onAudioLevelChanged: ((Double) -> Void)?
     var onLastErrorChanged: ((String?) -> Void)?
@@ -85,8 +94,8 @@ final class AppModel: ObservableObject {
     private let speechRecorder = SpeechRecorder()
     private let whisperRecorder = WhisperRecorder()
     private var activeSession: RecordingSession?
-    private let streamingInjector = StreamingInjector()
-    private var capturedApp: NSRunningApplication?
+    private var output: TextOutput?
+    private var capturedBundleID: String?
     private var recordingTimeout: DispatchWorkItem?
     private var statsTick: DispatchWorkItem?
     private var recordingStartedAt: Date?
@@ -152,6 +161,10 @@ final class AppModel: ObservableObject {
         config = clean
         if streamingEnabledForRecording && !shouldStreamPartials {
             streamingEnabledForRecording = false
+            output?.invalidate()
+        }
+        if effectiveOutputMode == .clipboard || isDisabled {
+            output?.invalidate()
         }
         onConfigChanged?(clean)
 
@@ -187,8 +200,22 @@ final class AppModel: ObservableObject {
     func discardPracticeRecording() {
         practiceTranscript = nil
         guard let session = activeSession, session.destination == .practice else { return }
-        session.discardPractice()
-        stopRecording()
+        cancelRecording()
+    }
+
+    func cancelRecording() {
+        guard status != .idle else { return }
+        if let session = activeSession {
+            session.discardPractice()
+            activeSession = nil
+            switch session.backend {
+            case .apple: speechRecorder.cancel()
+            case .whisper: whisperRecorder.cancel()
+            }
+        }
+        output?.invalidate()
+        onRecordingHUD?(.cancelled(checkField: output != nil))
+        resetRecording()
     }
 
     private func startRecording(destination: RecordingSession.Destination) {
@@ -196,36 +223,27 @@ final class AppModel: ObservableObject {
 
         if destination == .practice { practiceTranscript = nil }
         lastError = nil
+        onRecordingHUD?(.starting)
         FlowyLog.info("Recording start requested")
         refreshPermissions()
-        guard permissions.microphoneAuthorized else {
-            lastError = "Microphone access is not authorized."
-            FlowyLog.warn("Recording blocked: microphone is not authorized")
+        if let reason = permissions.recordingBlock(for: config.recognitionBackend) {
+            lastError = reason
+            onRecordingHUD?(.blocked(reason))
+            FlowyLog.warn("Recording blocked: \(reason)")
             if destination == .dictation { requestInitialPermissions() }
             return
         }
-        let useWhisper = config.recognitionBackend == .whisper
-        if !useWhisper {
-            guard permissions.speechAuthorized else {
-                lastError = "Speech Recognition is not authorized."
-                FlowyLog.warn("Recording blocked: speech recognition is not authorized")
-                if destination == .dictation { requestInitialPermissions() }
-                return
-            }
-        }
 
-        if destination == .dictation, !prepareDictation() { return }
+        if destination == .dictation, !prepareDictation() {
+            onRecordingHUD?(.blocked("Check the Flowy menu for details."))
+            return
+        }
         let session = RecordingSession(destination: destination, backend: config.recognitionBackend)
         activeSession = session
         beginCapture(session)
     }
 
     private func prepareDictation() -> Bool {
-        if config.outputMode != .clipboard && !permissions.accessibilityTrusted {
-            lastError = "Accessibility is missing, so this recording will copy to clipboard only."
-            FlowyLog.warn("Recording fallback: accessibility is not trusted; clipboard-only delivery expected")
-        }
-
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         if let bundleID = frontmostApp?.bundleIdentifier,
            config.disabledAppBundleIDs.contains(bundleID) {
@@ -234,20 +252,23 @@ final class AppModel: ObservableObject {
             return false
         }
 
-        if config.avoidSecureTextFields, isFocusedSecureTextField() {
-            lastError = "Flowy is disabled in secure text fields."
-            FlowyLog.warn("Recording blocked: focused secure text field")
+        capturedBundleID = frontmostApp?.bundleIdentifier
+        do {
+            output = try TextOutput(field: FocusedField.capture(
+                app: frontmostApp, avoidSecure: config.avoidSecureTextFields, insert: effectiveOutputMode != .clipboard
+            ))
+        } catch {
+            capturedBundleID = nil
+            lastError = error.localizedDescription
             return false
         }
 
-        capturedApp = frontmostApp
         recordingStartedAt = Date()
         recordingStoppedAt = nil
         latestPartialText = ""
         liveWordCount = 0
         liveWPM = 0
         liveDurationSeconds = 0
-        streamingInjector.reset()
         streamingEnabledForRecording = shouldStreamPartials
         warmUpLocalPolishIfNeeded(config)
         return true
@@ -284,11 +305,11 @@ final class AppModel: ObservableObject {
                 try speechRecorder.start(
                     deviceUID: config.inputDevice,
                     localeIdentifier: config.recognitionLocaleIdentifier,
-                    maxSeconds: config.maxRecordingSecs,
                     contextualStrings: dictionaryContextualStrings(config),
                     onPartial: { [weak self] text in
                         Task { @MainActor in
-                            guard session.destination == .dictation, self?.activeSession === session else { return }
+                            guard session.destination == .dictation, self?.activeSession === session,
+                                  self?.status == .recording else { return }
                             self?.updateLiveStats(partialText: text)
                             self?.handlePartialRecognition(text)
                         }
@@ -296,22 +317,17 @@ final class AppModel: ObservableObject {
                     onLevel: onLevel,
                     onVADStop: vadStop,
                     vadSilenceSeconds: config.vadSilenceSeconds,
-                    vadSpeechThresholdDB: Float(config.vadSpeechThresholdDB),
                     completion: completion
                 )
             }
             setStatus(.recording)
+            onRecordingHUD?(.listening)
             scheduleRecordingTimeout(session)
             if session.destination == .dictation { scheduleStatsTick() }
         } catch {
             activeSession = nil
-            switch session.backend {
-            case .apple:
-                break
-            case .whisper:
-                whisperRecorder.stop()
-            }
             lastError = error.localizedDescription
+            onRecordingHUD?(.blocked("Check the microphone and the Flowy menu for details."))
             resetRecording()
             FlowyLog.error("Recording start failed: \(error.localizedDescription)")
         }
@@ -320,11 +336,6 @@ final class AppModel: ObservableObject {
     func stopRecording() {
         guard status == .recording, let session = activeSession else { return }
         FlowyLog.info("Recording stop requested")
-        // Pre-activate the target app now so the focus switch happens
-        // concurrently with transcription rather than after it.
-        if session.destination == .dictation {
-            capturedApp?.activate(options: [.activateIgnoringOtherApps])
-        }
         recordingTimeout?.cancel()
         recordingTimeout = nil
         beginTranscription(session)
@@ -333,6 +344,7 @@ final class AppModel: ObservableObject {
         } else {
             speechRecorder.stop()
         }
+        output?.checkDestination()
     }
 
     private func beginTranscription(_ session: RecordingSession) {
@@ -342,6 +354,7 @@ final class AppModel: ObservableObject {
         statsTick?.cancel()
         statsTick = nil
         setStatus(.transcribing)
+        onRecordingHUD?(.processing)
         onAudioLevelChanged?(0)
     }
 
@@ -366,10 +379,10 @@ final class AppModel: ObservableObject {
 
     private func scheduleStatsTick() {
         statsTick?.cancel()
-        guard status == .recording else { return }
+        guard status == .recording, let session = activeSession else { return }
 
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.status == .recording else { return }
+            guard let self, self.activeSession === session, self.status == .recording else { return }
             self.refreshLiveStats()
             self.scheduleStatsTick()
         }
@@ -379,7 +392,10 @@ final class AppModel: ObservableObject {
 
     private func handleRecognition(_ result: Result<String, Error>, session: RecordingSession) async {
         guard let outcome = session.finish(result, active: &activeSession) else { return }
-        defer { resetRecording() }
+        let destination = output
+        defer {
+            if output === destination { resetRecording() }
+        }
         recordingTimeout?.cancel()
         recordingTimeout = nil
         if session.destination == .dictation, status == .recording {
@@ -387,22 +403,38 @@ final class AppModel: ObservableObject {
         }
         switch outcome {
         case .discarded:
+            onRecordingHUD?(.cancelled(checkField: false))
             return
         case .preview(let text):
             practiceTranscript = text
+            onRecordingHUD?(.preview)
         case .failure(let message):
             lastError = message
+            onRecordingHUD?(.recognitionFailed)
             if session.destination == .dictation { FlowyLog.error("Speech failed: \(message)") }
         case .dictation(let text):
-            await processRecognition(text)
+            if let output { await processRecognition(text, destination: output) }
         }
+    }
+
+    private var isDisabled: Bool {
+        capturedBundleID.map(config.disabledAppBundleIDs.contains) ?? false
+    }
+
+    private var effectiveOutputMode: OutputMode {
+        OutputModeResolver.effectiveMode(
+            configuredMode: config.outputMode,
+            capturedBundleID: capturedBundleID,
+            clipboardOnlyBundleIDs: config.clipboardOnlyAppBundleIDs,
+            accessibilityTrusted: AXIsProcessTrusted()
+        )
     }
 
     private var shouldStreamPartials: Bool {
         OutputModeResolver.shouldStreamPartials(
             liveStreamingEnabled: config.liveStreamingEnabled,
             configuredMode: config.outputMode,
-            capturedBundleID: capturedApp?.bundleIdentifier,
+            capturedBundleID: capturedBundleID,
             clipboardOnlyBundleIDs: config.clipboardOnlyAppBundleIDs,
             accessibilityTrusted: AXIsProcessTrusted()
         )
@@ -410,6 +442,11 @@ final class AppModel: ObservableObject {
 
     private func handlePartialRecognition(_ rawText: String) {
         guard streamingEnabledForRecording, status == .recording else { return }
+        guard shouldStreamPartials, !isDisabled else {
+            output?.invalidate()
+            streamingEnabledForRecording = false
+            return
+        }
 
         let text = prepareRecognizedText(
             rawText,
@@ -417,7 +454,7 @@ final class AppModel: ObservableObject {
         )
         guard !text.isEmpty else { return }
 
-        streamingInjector.update(to: text)
+        output?.update(text)
     }
 
     private func warmUpLocalPolishIfNeeded(_ snapshot: AppConfig) {
@@ -442,7 +479,10 @@ final class AppModel: ObservableObject {
     }
 
     private func resetRecording() {
-        capturedApp = nil
+        recordingTimeout?.cancel()
+        recordingTimeout = nil
+        capturedBundleID = nil
+        output = nil
         recordingStartedAt = nil
         recordingStoppedAt = nil
         latestPartialText = ""
@@ -451,12 +491,11 @@ final class AppModel: ObservableObject {
         streamingEnabledForRecording = false
         ollamaWarmUpTask?.cancel()
         ollamaWarmUpTask = nil
-        streamingInjector.reset()
         onAudioLevelChanged?(0)
         setStatus(.idle)
     }
 
-    private func processRecognition(_ rawText: String) async {
+    private func processRecognition(_ rawText: String, destination: TextOutput) async {
         FlowyLog.info("Speech result chars=\(rawText.count)")
         let snapshot = config
         var text = prepareRecognizedText(
@@ -477,6 +516,7 @@ final class AppModel: ObservableObject {
         )
 
         if let prompt = effectivePrompt {
+            destination.checkDestination()
             let started = Date()
             let toneLabel = activeTone?.name ?? "ollama"
             FlowyLog.info("Ollama enhancement started tone=\(toneLabel) model=\(snapshot.ollamaModel)")
@@ -496,7 +536,9 @@ final class AppModel: ObservableObject {
             FlowyLog.info(String(format: "Ollama enhancement latency %.2fs", latency))
         }
 
+        guard destination === output, !Task.isCancelled else { return }
         if snapshot.experimentalFeaturesEnabled, snapshot.translationEnabled, let translate = translateText {
+            destination.checkDestination()
             let started = Date()
             FlowyLog.info("Translation started target=\(snapshot.translationTargetLanguage)")
             do {
@@ -507,37 +549,35 @@ final class AppModel: ObservableObject {
             }
             FlowyLog.info(String(format: "Translation latency %.2fs", Date().timeIntervalSince(started)))
         }
+        guard destination === output, !Task.isCancelled else { return }
         updateDictationStats(finalText: text)
 
         history.insert(text, at: 0)
-        if history.count > snapshot.historySize {
-            history.removeLast(history.count - snapshot.historySize)
+        if history.count > config.historySize {
+            history.removeLast(history.count - config.historySize)
         }
 
-        let delivered: Bool
-        let needsClipboardRecovery = streamingInjector.isActive && !streamingEnabledForRecording
-        let effectiveOutputMode = OutputModeResolver.effectiveMode(
-            configuredMode: needsClipboardRecovery ? .clipboard : config.outputMode,
-            capturedBundleID: capturedApp?.bundleIdentifier,
-            clipboardOnlyBundleIDs: config.clipboardOnlyAppBundleIDs,
-            accessibilityTrusted: AXIsProcessTrusted()
-        )
-
-        if streamingInjector.isActive, effectiveOutputMode != .clipboard {
-            if effectiveOutputMode == .typeAndClipboard {
-                TextOutput.copyToClipboard(text)
-            }
-            delivered = streamingInjector.update(to: text)
-            if !delivered {
-                TextOutput.copyToClipboard(text)
-            }
-        } else {
-            delivered = await TextOutput.deliver(text, mode: effectiveOutputMode, capturedApp: capturedApp)
+        guard !isDisabled else {
+            lastError = "Flowy is disabled for the original app. Final text saved in History."
+            onRecordingHUD?(.delivery(.failed))
+            return
         }
-        FlowyLog.info("Delivery finished ok=\(delivered) mode=\(effectiveOutputMode.rawValue)")
-        if !delivered, effectiveOutputMode != .clipboard {
-            lastError = "Auto-paste failed — text is in your clipboard. Open Settings › System › Permissions and re-grant Accessibility access. If Flowy is already listed, remove it and re-add it (each rebuild resets the trust)."
-            FlowyLog.error(lastError ?? "Delivery failed")
+        let result = destination.deliver(text, mode: effectiveOutputMode)
+        onRecordingHUD?(.delivery(result))
+        FlowyLog.info("Delivery result=\(result)")
+        switch result {
+        case .inserted: break
+        case .insertedWithoutCopy:
+            lastError = "Inserted. Clipboard copy could not be confirmed."
+        case .requested(let copied):
+            lastError = "Insertion unconfirmed. Check the original field for partial text before pasting. " +
+                (copied ? "Final text copied." : "Final text saved in History.")
+        case .copied:
+            if config.outputMode != .clipboard {
+                lastError = "Final text copied only. Check the original field before pasting."
+            }
+        case .failed:
+            lastError = "Delivery could not be confirmed. Check the original field. Final text saved in History."
         }
     }
 
@@ -623,28 +663,5 @@ final class AppModel: ObservableObject {
         } catch {
             NSLog("Autostart update failed: \(error.localizedDescription)")
         }
-    }
-
-    private func isFocusedSecureTextField() -> Bool {
-        guard AXIsProcessTrusted() else { return false }
-
-        let system = AXUIElementCreateSystemWide()
-        var focusedRef: CFTypeRef?
-        let focusedErr = AXUIElementCopyAttributeValue(
-            system,
-            kAXFocusedUIElementAttribute as CFString,
-            &focusedRef
-        )
-        guard focusedErr == .success, let focusedRef else { return false }
-
-        let focused = focusedRef as! AXUIElement
-        var roleRef: CFTypeRef?
-        var subroleRef: CFTypeRef?
-        AXUIElementCopyAttributeValue(focused, kAXRoleAttribute as CFString, &roleRef)
-        AXUIElementCopyAttributeValue(focused, kAXSubroleAttribute as CFString, &subroleRef)
-
-        let role = roleRef as? String
-        let subrole = subroleRef as? String
-        return role == "AXTextField" && subrole == "AXSecureTextField"
     }
 }

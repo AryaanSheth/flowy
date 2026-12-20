@@ -2,14 +2,19 @@
 set -euo pipefail
 
 APP_NAME="Flowy"
-VERSION="${1:-0.2.0}"
+VERSION="${1:?version required}"
+LAYOUT="${2:-finder}"
+[[ $# -le 2 && ( "$LAYOUT" == finder || "$LAYOUT" == --ci-headless ) ]] || exit 2
 
 REPO_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 APP_BUNDLE="$REPO_ROOT/target/release/bundle/macos/$APP_NAME.app"
 DMG_NAME="$APP_NAME-$VERSION.dmg"
 DMG_OUT="$REPO_ROOT/target/release/$DMG_NAME"
-RW_DMG="$REPO_ROOT/target/release/$APP_NAME-$VERSION-rw.dmg"
-STAGING="$(mktemp -d)"
+zsh "$REPO_ROOT/scripts/verify-package.sh" "$VERSION" "$APP_BUNDLE"
+WORK="$(mktemp -d "$REPO_ROOT/target/release/.package.XXXXXXXX")"
+RW_DMG="$WORK/layout.dmg"
+STAGING="$WORK/stage"
+MOUNT_POINT=""
 BACKGROUND_DIR="$STAGING/.background"
 BACKGROUND="$BACKGROUND_DIR/background.png"
 MODULE_CACHE="$REPO_ROOT/.build/module-cache"
@@ -42,17 +47,12 @@ hdiutil_retry() {
 }
 
 cleanup() {
-  [[ -n "${MOUNT_POINT:-}" ]] && hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
-  rm -rf "$STAGING"
-  rm -f "$RW_DMG"
+  if [[ -n "${MOUNT_POINT:-}" ]]; then
+    hdiutil_retry detach "$MOUNT_POINT" || exit 1
+  fi
+  rm -rf "$WORK"
 }
 trap cleanup EXIT
-
-if [[ ! -d "$APP_BUNDLE" ]]; then
-  echo "App bundle not found: $APP_BUNDLE" >&2
-  echo "Run 'make build' first." >&2
-  exit 1
-fi
 
 echo "Staging: $STAGING"
 mkdir -p "$BACKGROUND_DIR" "$MODULE_CACHE"
@@ -62,28 +62,19 @@ ln -s /Applications "$STAGING/Applications"
 CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" \
   xcrun swift "$REPO_ROOT/scripts/dmg-background.swift" "$BACKGROUND"
 
-echo "Creating $DMG_NAME..."
-hdiutil_retry create \
-  -volname "$APP_NAME" \
-  -srcfolder "$STAGING" \
-  -fs HFS+ \
-  -ov \
-  -format UDRW \
-  "$RW_DMG"
-
-MOUNT_OUTPUT="$(hdiutil_retry attach "$RW_DMG" -readwrite -noverify -noautoopen)"
-MOUNT_POINT="$(printf '%s\n' "$MOUNT_OUTPUT" | awk '/\/Volumes\// {print substr($0, index($0, "/Volumes/")); exit}')"
-
-if [[ -z "$MOUNT_POINT" || ! -d "$MOUNT_POINT" ]]; then
-  echo "Could not mount DMG for layout" >&2
-  printf '%s\n' "$MOUNT_OUTPUT" >&2
-  exit 1
-fi
-
-osascript <<EOF >/dev/null
+echo "Creating $DMG_NAME ($LAYOUT)..."
+if [[ "$LAYOUT" == --ci-headless ]]; then
+  hdiutil_retry create -volname "$APP_NAME" -srcfolder "$STAGING" -fs HFS+ -format UDZO "$WORK/$DMG_NAME"
+else
+  hdiutil_retry create -volname "$APP_NAME" -srcfolder "$STAGING" -fs HFS+ -format UDRW "$RW_DMG"
+  MOUNT_POINT="$WORK/volume"
+  hdiutil_retry attach "$RW_DMG" -readwrite -noverify -noautoopen -mountpoint "$MOUNT_POINT"
+  osascript - "$MOUNT_POINT" <<EOF >/dev/null
+on run argv
+set volumePath to item 1 of argv
 tell application "Finder"
-  set dmgFolder to POSIX file "$MOUNT_POINT" as alias
-  set backgroundFile to POSIX file "$MOUNT_POINT/.background/background.png" as alias
+  set dmgFolder to POSIX file volumePath as alias
+  set backgroundFile to POSIX file (volumePath & "/.background/background.png") as alias
   open dmgFolder
   activate
   delay 0.5
@@ -104,17 +95,16 @@ tell application "Finder"
   set position of item "Applications" of dmgWindow to {490, 230}
   close dmgWindow
 end tell
+end run
 EOF
 
-sync
-hdiutil_retry detach "$MOUNT_POINT"
-MOUNT_POINT=""
-
-hdiutil_retry convert "$RW_DMG" \
-  -format UDZO \
-  -imagekey zlib-level=9 \
-  -ov \
-  -o "$DMG_OUT"
+  sync
+  hdiutil_retry detach "$MOUNT_POINT"
+  MOUNT_POINT=""
+  hdiutil_retry convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$WORK/$DMG_NAME"
+fi
+zsh "$REPO_ROOT/scripts/verify-package.sh" "$VERSION" "$WORK/$DMG_NAME"
+mv "$WORK/$DMG_NAME" "$DMG_OUT"
 echo "Done: $DMG_OUT"
 
 # Unversioned alias so releases/latest/download/Flowy.dmg always resolves

@@ -1,44 +1,57 @@
-import AppKit
-import ApplicationServices
 import Foundation
 
-/// Types transcribed text into the focused app incrementally as partial
-/// results arrive, so words appear live instead of all at once on release.
-///
-/// The speech recogniser usually revises the whole transcription on every
-/// update, but it can occasionally restart and emit only the latest phrase.
-/// Small revisions are reconciled with backspaces; large rollbacks are treated
-/// as recogniser resets and handled append-only so a bad partial cannot wipe a
-/// long dictation.
-///
-/// Requires Accessibility (synthetic key events). When it is not granted,
-/// callers should fall back to clipboard delivery instead.
+struct FieldState: Equatable {
+    let value: String
+    let selection: NSRange
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selection == rhs.selection && lhs.value.utf16.elementsEqual(rhs.value.utf16)
+    }
+}
+
+@MainActor
+protocol EditableField {
+    func read() -> FieldState?
+    func selectedRanges() -> [NSRange]?
+    func select(_ range: NSRange) -> Bool
+    func replaceSelection(_ text: String) -> Bool
+}
+
+private extension EditableField {
+    func verifiedState() -> FieldState? {
+        guard let state = read(), selectedRanges() == [state.selection] else { return nil }
+        return state
+    }
+}
+
+enum EditResult { case inserted, requested, failed }
+
 @MainActor
 final class StreamingInjector {
+    private let field: EditableField
+    private var expected: FieldState?
+    private var terminal: EditResult?
     private var committed = ""
-
-    private let backspaceKey: CGKeyCode = 0x33  // kVK_Delete (delete to the left)
-    private let returnKey:    CGKeyCode = 0x24  // kVK_Return
     private let maxLiveRollbackCharacters = 48
 
-    /// True once any text has been typed for the current recording.
-    var isActive: Bool { !committed.isEmpty }
-
-    /// The text currently present in the target app from this injector.
-    var committedText: String { committed }
-
-    /// Begin a fresh recording. Drops the committed state without touching the app.
-    func reset() {
-        committed = ""
+    init(field: EditableField) {
+        self.field = field
+        expected = field.verifiedState()
     }
 
-    /// Reconcile the target app to `target`, typing/backspacing the difference.
-    @discardableResult
-    func update(to target: String) -> Bool {
-        guard target != committed else { return true }
-        guard AXIsProcessTrusted() else { return false }
-        guard let source = CGEventSource(stateID: .combinedSessionState) else { return false }
+    func invalidate() {
+        if terminal == nil { terminal = .failed }
+        expected = nil
+    }
 
+    func checkDestination() {
+        guard terminal == nil else { return }
+        if expected == nil || field.verifiedState() != expected { invalidate() }
+    }
+
+    func update(to target: String) {
+        guard terminal == nil, !target.isEmpty else { return }
+        var next = target
         let old = Array(committed)
         let new = Array(target)
 
@@ -54,86 +67,54 @@ final class StreamingInjector {
             commonPrefix: common,
             maxLiveRollbackCharacters: maxLiveRollbackCharacters
         ) {
-            guard let continuation = StreamingContinuationPlanner.continuationText(
+            let continuation = StreamingContinuationPlanner.continuationText(
                 committed: committed,
                 resetTarget: target,
                 maxLiveRollbackCharacters: maxLiveRollbackCharacters
-            ) else {
-                FlowyLog.warn("StreamingInjector ignored reset-like partial old=\(old.count) new=\(new.count) common=\(common)")
-                return true
-            }
-
-            typeRun(continuation, source: source)
-            committed += continuation
-            FlowyLog.warn("StreamingInjector converted reset-like partial to append old=\(old.count) new=\(new.count) appended=\(Array(continuation).count)")
-            return true
+            )
+            next = committed + (continuation ?? "")
         }
-
-        if deletions > 0 {
-            sendBackspaces(deletions, source: source)
-        }
-
-        if common < new.count {
-            typeRun(String(new[common...]), source: source)
-        }
-
-        committed = target
-        return true
+        let result = replace(with: next)
+        if result != .inserted { terminal = result }
     }
 
-    // MARK: – Low-level posting
-
-    private func sendBackspaces(_ count: Int, source: CGEventSource) {
-        for _ in 0..<count {
-            CGEvent(keyboardEventSource: source, virtualKey: backspaceKey, keyDown: true)?
-                .post(tap: .cgSessionEventTap)
-            CGEvent(keyboardEventSource: source, virtualKey: backspaceKey, keyDown: false)?
-                .post(tap: .cgSessionEventTap)
-            Thread.sleep(forTimeInterval: 0.0006)
-        }
+    func finish(_ text: String, allowEdit: Bool = true) -> EditResult {
+        if let terminal { return terminal }
+        let result: EditResult = allowEdit ? replace(with: text) : .failed
+        terminal = result
+        expected = nil
+        return result
     }
 
-    private func typeRun(_ text: String, source: CGEventSource) {
-        // Split on newlines so line breaks are sent as real Return keystrokes,
-        // which every app honours (a Unicode \n via setUnicodeString does not).
-        let segments = text.components(separatedBy: "\n")
-        for (index, segment) in segments.enumerated() {
-            if index > 0 { sendReturn(source: source) }
-            if !segment.isEmpty { typeUnicode(segment, source: source) }
+    private func replace(with text: String) -> EditResult {
+        guard !text.isEmpty, let before = expected else { return .failed }
+        if text.utf16.elementsEqual(committed.utf16) {
+            return field.verifiedState() == before ? .inserted : .failed
         }
-    }
-
-    private func sendReturn(source: CGEventSource) {
-        CGEvent(keyboardEventSource: source, virtualKey: returnKey, keyDown: true)?
-            .post(tap: .cgSessionEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: returnKey, keyDown: false)?
-            .post(tap: .cgSessionEventTap)
-        Thread.sleep(forTimeInterval: 0.0006)
-    }
-
-    private func typeUnicode(_ text: String, source: CGEventSource) {
-        let ns = text as NSString
-        var offset = 0
-        while offset < ns.length {
-            let chunkLength = min(20, ns.length - offset)
-            var chars = [UniChar](repeating: 0, count: chunkLength)
-            ns.getCharacters(&chars, range: NSRange(location: offset, length: chunkLength))
-
-            guard
-                let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-                let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-            else { return }
-
-            chars.withUnsafeBufferPointer { buffer in
-                keyDown.keyboardSetUnicodeString(stringLength: chunkLength, unicodeString: buffer.baseAddress)
-                keyUp.keyboardSetUnicodeString(stringLength: chunkLength, unicodeString: buffer.baseAddress)
-            }
-            keyDown.post(tap: .cgSessionEventTap)
-            keyUp.post(tap: .cgSessionEventTap)
-
-            offset += chunkLength
-            Thread.sleep(forTimeInterval: 0.0006)
+        var range = before.selection
+        if !committed.isEmpty {
+            let length = committed.utf16.count
+            guard range.location >= length else { return .failed }
+            range = NSRange(location: range.location - length, length: length)
         }
+        let units = before.value.utf16
+        guard range.location >= 0, range.length >= 0, range.location <= units.count,
+              range.length <= units.count - range.location,
+              let start = units.index(units.startIndex, offsetBy: range.location).samePosition(in: before.value),
+              let end = units.index(start, offsetBy: range.length).samePosition(in: before.value) else { return .failed }
+        let after = FieldState(
+            value: before.value.replacingCharacters(in: start..<end, with: text),
+            selection: NSRange(location: range.location + text.utf16.count, length: 0)
+        )
+        guard field.verifiedState() == before else { return .failed }
+        if range != before.selection {
+            guard field.select(range),
+                  field.verifiedState() == FieldState(value: before.value, selection: range) else { return .failed }
+        }
+        guard field.replaceSelection(text), field.verifiedState() == after else { return .requested }
+        expected = after
+        committed = text
+        return .inserted
     }
 }
 

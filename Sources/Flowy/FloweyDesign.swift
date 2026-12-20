@@ -1,0 +1,223 @@
+import AppKit
+import SwiftUI
+
+enum FloweyDesign {
+    enum Space {
+        static let tight: CGFloat = 4
+        static let related: CGFloat = 8
+        static let inset: CGFloat = 12
+        static let section: CGFloat = 24
+    }
+
+    enum TypeStyle {
+        static let title: Font = .largeTitle.weight(.semibold)
+        static let heading: Font = .title3.weight(.semibold)
+        static let body: Font = .body
+        static let detail: Font = .callout
+        static let compact: Font = .callout.weight(.semibold)
+    }
+
+    static let canvas = Color(nsColor: .windowBackgroundColor)
+    private static let surface = Color(nsColor: .controlBackgroundColor)
+
+    enum Tone {
+        case neutral, active, success, warning
+
+        fileprivate var color: Color {
+            switch self {
+            case .neutral: return .secondary
+            case .active: return Color(nsColor: .systemTeal)
+            case .success: return Color(nsColor: .systemGreen)
+            case .warning: return Color(nsColor: .systemOrange)
+            }
+        }
+    }
+
+    enum SessionStatus: CaseIterable {
+        case ready, starting, listening, processing, inserted, insertionRequested, copied, failed, cancelled
+
+        var label: LocalizedStringKey {
+            switch self {
+            case .ready: return "Ready"
+            case .starting: return "Starting…"
+            case .listening: return "Listening"
+            case .processing: return "Transcribing"
+            case .inserted: return "Inserted"
+            case .insertionRequested: return "Insertion requested"
+            case .copied: return "Copied"
+            case .failed: return "Couldn’t deliver"
+            case .cancelled: return "Cancelled"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .ready: return "mic"
+            case .starting: return "mic.badge.plus"
+            case .listening: return "waveform"
+            case .processing: return "ellipsis"
+            case .inserted: return "checkmark.circle"
+            case .insertionRequested: return "arrow.up.right"
+            case .copied: return "doc.on.clipboard"
+            case .failed: return "exclamationmark.triangle"
+            case .cancelled: return "xmark.circle"
+            }
+        }
+
+        var tone: Tone {
+            switch self {
+            case .listening: return .active
+            case .inserted, .copied: return .success
+            case .failed: return .warning
+            default: return .neutral
+            }
+        }
+    }
+
+    struct StatusLabel: View {
+        let title: LocalizedStringKey
+        let symbol: String
+        var tone: Tone = .neutral
+
+        var body: some View {
+            HStack(spacing: Space.tight) {
+                Image(systemName: symbol)
+                    .frame(minWidth: 16)
+                    .foregroundStyle(tone.color)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(TypeStyle.compact)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    struct SessionPill: View {
+        let status: SessionStatus
+        var level: Double?
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            HStack(spacing: Space.related) {
+                StatusLabel(title: status.label, symbol: status.symbol, tone: status.tone)
+                if status == .listening, let level {
+                    meter(level)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, Space.related)
+            .padding(.vertical, Space.tight)
+            .frame(minHeight: 28)
+            .background(surface, in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(
+                        contrast == .increased ? Color.primary : Color(nsColor: .separatorColor),
+                        lineWidth: contrast == .increased ? 2 : 1
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+
+        private func meter(_ level: Double) -> some View {
+            let amplitude = level.isFinite ? min(max(level, 0), 1) : 0
+            return HStack(spacing: 1) {
+                ForEach(0..<5) { bar in
+                    let weight = Double(3 - abs(2 - bar)) / 3
+                    let height = reduceMotion ? 4 + weight * 7 : 2 + amplitude * weight * 12
+                    Capsule()
+                        .fill(contrast == .increased ? Color.primary : Tone.active.color)
+                        .frame(width: 3, height: height)
+                }
+            }
+            .frame(height: 14)
+            .transaction { transaction in
+                if reduceMotion {
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
+        }
+    }
+
+    struct SectionHeading: View {
+        let title: LocalizedStringKey
+        var detail: LocalizedStringKey?
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.tight) {
+                Text(title).font(TypeStyle.heading).accessibilityAddTraits(.isHeader)
+                if let detail {
+                    Text(detail)
+                        .font(TypeStyle.detail)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    struct Action: View {
+        let title: LocalizedStringKey
+        var prominent = false
+        var role: ButtonRole?
+        let perform: () -> Void
+
+        var body: some View {
+            if prominent {
+                Button(title, role: role, action: perform)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+            } else {
+                Button(title, role: role, action: perform)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+            }
+        }
+    }
+
+    struct Switch: View {
+        let title: LocalizedStringKey
+        var detail: LocalizedStringKey?
+        @Binding var isOn: Bool
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.tight) {
+                Toggle(title, isOn: $isOn)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                if let detail {
+                    Text(detail)
+                        .font(TypeStyle.detail)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    struct LevelSlider: View {
+        let title: LocalizedStringKey
+        @Binding var value: Double
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.tight) {
+                HStack {
+                    Text(title).accessibilityHidden(true)
+                    Spacer(minLength: Space.related)
+                    Text(value, format: .percent.precision(.fractionLength(0)))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
+                }
+                .font(TypeStyle.body)
+                Slider(value: $value, in: 0...1) { Text(title) }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityValue(Text(value, format: .percent.precision(.fractionLength(0))))
+            }
+        }
+    }
+}

@@ -1,307 +1,158 @@
 import AppKit
 import ApplicationServices
-import Foundation
 
 @MainActor
-enum TextOutput {
-    private static var accessibilityAlertShown = false
-    private static let vKeyCode: CGKeyCode = 0x09
+final class TextOutput {
+    private let board: NSPasteboard
+    private let changeCount: Int
+    private let stream: StreamingInjector?
+    private var delivered = false
 
-    @discardableResult
-    static func deliver(_ text: String, mode: OutputMode, capturedApp: NSRunningApplication?) async -> Bool {
-        guard !text.isEmpty else { return true }
-        FlowyLog.info("Delivery start mode=\(mode.rawValue) chars=\(text.count) capturedApp=\(capturedApp?.localizedName ?? "none") trusted=\(AXIsProcessTrusted())")
+    init(field: @autoclosure () throws -> EditableField?, board: NSPasteboard = .general) rethrows {
+        self.board = board
+        changeCount = board.changeCount
+        stream = try field().map(StreamingInjector.init)
+    }
 
-        switch mode {
-        case .clipboard:
-            let ok = copyToClipboard(text)
-            FlowyLog.info("Delivery clipboard-only copy ok=\(ok)")
-            return ok
+    func update(_ text: String) {
+        guard !delivered else { return }
+        stream?.update(to: text)
+    }
 
-        case .type:
-            let ok = await typeText(text, capturedApp: capturedApp, preserveClipboard: true)
-            if !ok {
-                copyToClipboard(text)
-            }
-            return ok
+    func checkDestination() {
+        stream?.checkDestination()
+    }
 
-        case .typeAndClipboard:
-            copyToClipboard(text)
-            return await typeText(text, capturedApp: capturedApp, preserveClipboard: false)
+    func invalidate() {
+        stream?.invalidate()
+    }
+
+    enum Outcome: Equatable {
+        case inserted
+        case insertedWithoutCopy
+        case requested(copied: Bool)
+        case copied
+        case failed
+    }
+
+    func deliver(_ text: String, mode: OutputMode) -> Outcome {
+        guard !delivered, !text.isEmpty, !Task.isCancelled else { return .failed }
+        delivered = true
+        let edit = stream?.finish(text, allowEdit: mode != .clipboard)
+        if edit == .inserted, mode == .type { return .inserted }
+        let copied = Self.copyToClipboard(text, board: board, expected: changeCount)
+        switch edit {
+        case .inserted: return copied ? .inserted : .insertedWithoutCopy
+        case .requested: return .requested(copied: copied)
+        case .failed, nil: return copied ? .copied : .failed
         }
     }
 
     @discardableResult
-    static func copyToClipboard(_ text: String) -> Bool {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let ok = pasteboard.setString(text, forType: .string)
-        FlowyLog.info("Clipboard write ok=\(ok) chars=\(text.count)")
-        return ok
-    }
-
-    private static func typeText(
-        _ text: String,
-        capturedApp: NSRunningApplication?,
-        preserveClipboard: Bool
-    ) async -> Bool {
-        if let capturedApp, !capturedApp.isTerminated {
-            let alreadyFront = NSWorkspace.shared.frontmostApplication?
-                .processIdentifier == capturedApp.processIdentifier
-            if !alreadyFront {
-                FlowyLog.info("Reactivating captured app name=\(capturedApp.localizedName ?? "unknown")")
-                capturedApp.activate(options: [.activateIgnoringOtherApps])
-                try? await Task.sleep(nanoseconds: 80_000_000)
-            }
-        } else {
-            FlowyLog.warn("No captured app available for delivery")
-        }
-
-        let snapshot = preserveClipboard ? PasteboardSnapshot.capture() : nil
-        guard copyToClipboard(text) else {
-            FlowyLog.error("Delivery failed: clipboard write failed")
-            return false
-        }
-        let copiedChangeCount = NSPasteboard.general.changeCount
-
-        if pasteClipboard() {
-            FlowyLog.info("Delivery attempted via Cmd+V")
-            await restoreClipboard(snapshot, copiedChangeCount: copiedChangeCount)
-            return true
-        }
-
-        if insertWithAccessibility(text) {
-            FlowyLog.info("Delivery succeeded via AX insertion")
-            await restoreClipboard(snapshot, copiedChangeCount: copiedChangeCount)
-            return true
-        }
-
-        if typeUnicode(text) {
-            FlowyLog.info("Delivery succeeded via Unicode typing")
-            await restoreClipboard(snapshot, copiedChangeCount: copiedChangeCount)
-            return true
-        }
-
-        if !AXIsProcessTrusted() {
-            showAccessibilityAlert()
-        }
-
-        await restoreClipboard(snapshot, copiedChangeCount: copiedChangeCount)
-        return false
-    }
-
-    private static func restoreClipboard(
-        _ snapshot: PasteboardSnapshot?,
-        copiedChangeCount: Int
-    ) async {
-        guard let snapshot else { return }
-
-        try? await Task.sleep(nanoseconds: 120_000_000)
-        snapshot.restoreIfUnchanged(since: copiedChangeCount)
-    }
-
-    private static func pasteClipboard() -> Bool {
-        guard AXIsProcessTrusted() else {
-            FlowyLog.warn("Cmd+V skipped: AXIsProcessTrusted=false, macOS will ignore synthetic paste events")
-            return false
-        }
-
-        guard let source = CGEventSource(stateID: .combinedSessionState) else {
-            FlowyLog.error("Cmd+V failed: could not create CGEventSource")
-            return false
-        }
-
-        guard
-            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
-            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false)
-        else {
-            FlowyLog.error("Cmd+V failed: could not create keyboard events")
-            return false
-        }
-
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
-        keyDown.post(tap: .cgSessionEventTap)
-        keyUp.post(tap: .cgSessionEventTap)
-        return true
-    }
-
-    private static func showAccessibilityAlert() {
-        guard !accessibilityAlertShown else { return }
-        accessibilityAlertShown = true
-
-        let alert = NSAlert()
-        alert.messageText = "Accessibility Permission Required"
-        alert.informativeText = """
-        Flowy needs Accessibility access to paste transcribed text into other apps.
-
-        Open System Settings > Privacy & Security > Accessibility and add Flowy. \
-        If Flowy is already listed with the switch ON, remove it and re-add it — \
-        macOS invalidates the trust each time the app is rebuilt. \
-        Until then, transcriptions are copied to the clipboard only.
-        """
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open Accessibility Settings")
-        alert.addButton(withTitle: "Later")
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            requestAccessibilityAccess()
-            openAccessibilitySettings()
-        }
+    static func copyToClipboard(_ text: String, board: NSPasteboard = .general, expected: Int? = nil) -> Bool {
+        if let expected, board.changeCount != expected { return false }
+        let ownership = board.clearContents()
+        guard board.changeCount == ownership, board.setString(text, forType: .string),
+              board.string(forType: .string)?.utf16.elementsEqual(text.utf16) == true else { return false }
+        return board.changeCount == ownership
     }
 
     static func openAccessibilitySettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
         NSWorkspace.shared.open(url)
     }
+}
 
-    static func requestAccessibilityAccess() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+@MainActor
+struct FocusedField: EditableField {
+    private let app: NSRunningApplication
+    private let element: AXUIElement
+    private let window: AXUIElement
+
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
     }
 
-    private static func insertWithAccessibility(_ text: String) -> Bool {
-        let system = AXUIElementCreateSystemWide()
-        var focusedRef: CFTypeRef?
-        let focusedErr = AXUIElementCopyAttributeValue(
-            system,
-            kAXFocusedUIElementAttribute as CFString,
-            &focusedRef
-        )
-        guard focusedErr == .success, let focusedRef else {
-            FlowyLog.warn("AX insert failed: focused element error=\(focusedErr.rawValue)")
-            return false
-        }
-
-        let focused = focusedRef as! AXUIElement
-        let selectedErr = AXUIElementSetAttributeValue(
-            focused,
-            kAXSelectedTextAttribute as CFString,
-            text as CFString
-        )
-        if selectedErr == .success {
-            return true
-        }
-        FlowyLog.warn("AX selected-text insert failed error=\(selectedErr.rawValue)")
-
-        var valueRef: CFTypeRef?
-        let valueErr = AXUIElementCopyAttributeValue(
-            focused,
-            kAXValueAttribute as CFString,
-            &valueRef
-        )
-        guard valueErr == .success, let valueRef, CFGetTypeID(valueRef) == CFStringGetTypeID() else {
-            FlowyLog.warn("AX value read failed error=\(valueErr.rawValue)")
-            return false
-        }
-
-        var rangeRef: CFTypeRef?
-        let rangeErr = AXUIElementCopyAttributeValue(
-            focused,
-            kAXSelectedTextRangeAttribute as CFString,
-            &rangeRef
-        )
-        guard rangeErr == .success, let rangeRef, CFGetTypeID(rangeRef) == AXValueGetTypeID() else {
-            FlowyLog.warn("AX selected range read failed error=\(rangeErr.rawValue)")
-            return false
-        }
-
-        var selectedRange = CFRange()
-        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selectedRange) else {
-            FlowyLog.warn("AX selected range decode failed")
-            return false
-        }
-
-        let currentValue = valueRef as! String
-        let mutable = NSMutableString(string: currentValue)
-        let currentLength = mutable.length
-        let location = min(max(selectedRange.location, 0), currentLength)
-        let length = min(max(selectedRange.length, 0), currentLength - location)
-
-        mutable.replaceCharacters(in: NSRange(location: location, length: length), with: text)
-        let setErr = AXUIElementSetAttributeValue(
-            focused,
-            kAXValueAttribute as CFString,
-            mutable as CFString
-        )
-        guard setErr == .success else {
-            FlowyLog.warn("AX value write failed error=\(setErr.rawValue)")
-            return false
-        }
-
-        var nextRange = CFRange(location: location + (text as NSString).length, length: 0)
-        if let nextRangeValue = AXValueCreate(.cfRange, &nextRange) {
-            AXUIElementSetAttributeValue(
-                focused,
-                kAXSelectedTextRangeAttribute as CFString,
-                nextRangeValue
-            )
-        }
-
-        return true
+    private static func element(_ source: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let value = attribute(source, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
-    private static func typeUnicode(_ text: String) -> Bool {
-        guard AXIsProcessTrusted() else {
-            FlowyLog.warn("Unicode typing skipped: AXIsProcessTrusted=false, macOS will ignore synthetic key events")
-            return false
+    static func capture(app: NSRunningApplication?, avoidSecure: Bool, insert: Bool) throws -> Self? {
+        guard AXIsProcessTrusted(),
+              let focused = element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return nil }
+        if attribute(focused, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole {
+            if avoidSecure { throw FlowyError.message("Flowy is disabled in secure text fields.") }
+            return nil
         }
-
-        guard let source = CGEventSource(stateID: .combinedSessionState) else {
-            FlowyLog.error("Unicode typing failed: could not create CGEventSource")
-            return false
-        }
-
-        let nsText = text as NSString
-        var offset = 0
-        while offset < nsText.length {
-            let chunkLength = min(20, nsText.length - offset)
-            var chars = [UniChar](repeating: 0, count: chunkLength)
-            nsText.getCharacters(&chars, range: NSRange(location: offset, length: chunkLength))
-
-            guard
-                let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-                let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-            else {
-                FlowyLog.error("Unicode typing failed: could not create keyboard events")
-                return false
-            }
-
-            chars.withUnsafeBufferPointer { buffer in
-                keyDown.keyboardSetUnicodeString(stringLength: chunkLength, unicodeString: buffer.baseAddress)
-            }
-            keyDown.post(tap: .cgSessionEventTap)
-            keyUp.post(tap: .cgSessionEventTap)
-
-            offset += chunkLength
-            Thread.sleep(forTimeInterval: 0.005)
-        }
-
-        return true
+        guard insert, let app, app.bundleIdentifier != nil, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let window = element(focused, kAXWindowAttribute) else { return nil }
+        return Self(app: app, element: focused, window: window)
     }
 
-    private struct PasteboardSnapshot {
-        let items: [NSPasteboardItem]
+    private func settable(_ name: String) -> Bool {
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, name as CFString, &writable) == .success && writable.boolValue
+    }
 
-        static func capture() -> PasteboardSnapshot {
-            let copiedItems = NSPasteboard.general.pasteboardItems?.compactMap {
-                $0.copy() as? NSPasteboardItem
-            } ?? []
-            return PasteboardSnapshot(items: copiedItems)
+    private var ownsFocus: Bool {
+        var pid: pid_t = 0
+        guard AXIsProcessTrusted(), !app.isTerminated,
+              NSWorkspace.shared.frontmostApplication == app,
+              AXUIElementGetPid(element, &pid) == .success, pid == app.processIdentifier,
+              let focused = Self.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
+              CFEqual(focused, element),
+              let currentWindow = Self.element(element, kAXWindowAttribute), CFEqual(currentWindow, window),
+              let focusedWindow = Self.element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+              CFEqual(focusedWindow, window),
+              Self.attribute(element, kAXEnabledAttribute) as? Bool == true,
+              let role = Self.attribute(element, kAXRoleAttribute) as? String,
+              role == kAXTextFieldRole || role == kAXTextAreaRole else { return false }
+        var subrole: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        switch status {
+        case .success:
+            guard let name = subrole as? String, name != kAXSecureTextFieldSubrole else { return false }
+        case .attributeUnsupported, .noValue:
+            guard role == kAXTextAreaRole else { return false }
+        default: return false
         }
+        return settable(kAXSelectedTextAttribute)
+    }
 
-        func restoreIfUnchanged(since changeCount: Int) {
-            let pasteboard = NSPasteboard.general
-            guard pasteboard.changeCount == changeCount else {
-                FlowyLog.info("Clipboard restore skipped because pasteboard changed")
-                return
-            }
+    private static func decodeRange(_ raw: CFTypeRef) -> NSRange? {
+        guard CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(raw as! AXValue, .cfRange, &range),
+              range.location >= 0, range.location != NSNotFound, range.length >= 0 else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
 
-            pasteboard.clearContents()
-            if !items.isEmpty {
-                pasteboard.writeObjects(items)
-            }
-            FlowyLog.info("Clipboard restored after inject-only delivery")
-        }
+    func read() -> FieldState? {
+        guard ownsFocus, let value = Self.attribute(element, kAXValueAttribute) as? String,
+              let raw = Self.attribute(element, kAXSelectedTextRangeAttribute),
+              let range = Self.decodeRange(raw) else { return nil }
+        return FieldState(value: value, selection: range)
+    }
+
+    func selectedRanges() -> [NSRange]? {
+        guard let ranges = Self.attribute(element, kAXSelectedTextRangesAttribute) as? [AnyObject],
+              ranges.count == 1, let range = Self.decodeRange(ranges[0]),
+              let focused = Self.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
+              CFEqual(focused, element) else { return nil }
+        return [range]
+    }
+
+    func select(_ range: NSRange) -> Bool {
+        var selection = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &selection), settable(kAXSelectedTextRangeAttribute),
+              ownsFocus else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
+
+    func replaceSelection(_ text: String) -> Bool {
+        AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 }

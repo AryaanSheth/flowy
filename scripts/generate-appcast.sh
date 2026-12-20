@@ -4,21 +4,11 @@ set -euo pipefail
 APP_NAME="Flowy"
 MIN_MACOS="13.0"
 
-sparkle_build_version() {
-  local version="$1"
-  local major minor patch
-  IFS='.' read -r major minor patch <<< "$version"
-  major="${major:-0}"
-  minor="${minor:-0}"
-  patch="${patch:-0}"
-  printf '%d' "$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))"
-}
-
 usage() {
   cat <<EOF
 Usage: scripts/generate-appcast.sh <version> <dmg-path> [output-path]
 
-Requires FLOWY_SPARKLE_PRIVATE_ED_KEY to sign the DMG enclosure.
+Requires FLOWY_SPARKLE_PUBLIC_ED_KEY, FLOWY_SPARKLE_PRIVATE_ED_KEY and a fresh output path.
 EOF
 }
 
@@ -30,11 +20,16 @@ fi
 VERSION="$1"
 DMG_PATH="$2"
 OUT="${3:-target/release/appcast.xml}"
-BUILD_VERSION="$(sparkle_build_version "$VERSION")"
-
 REPO_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+source "$REPO_ROOT/scripts/package-version.sh"
+BUILD_VERSION="$(sparkle_build_version "$VERSION")"
+if [[ -e "$OUT" || -L "$OUT" ]]; then
+  echo "Refusing previous appcast: $OUT" >&2
+  exit 1
+fi
 SIGN_UPDATE="${FLOWY_SPARKLE_SIGN_UPDATE:-$REPO_ROOT/vendor/Sparkle/bin/sign_update}"
 PRIVATE_KEY="${FLOWY_SPARKLE_PRIVATE_ED_KEY:-}"
+unset FLOWY_SPARKLE_PRIVATE_ED_KEY
 RELEASE_BASE_URL="${FLOWY_RELEASE_BASE_URL:-https://github.com/AryaanSheth/flowy/releases/download/v$VERSION}"
 DMG_NAME="$(basename "$DMG_PATH")"
 DMG_URL="$RELEASE_BASE_URL/$DMG_NAME"
@@ -110,16 +105,21 @@ if [[ ! -x "$SIGN_UPDATE" ]]; then
   exit 1
 fi
 
-if [[ ! -f "$DMG_PATH" ]]; then
-  echo "DMG not found: $DMG_PATH" >&2
+: "${FLOWY_SPARKLE_PUBLIC_ED_KEY:?public key required}"
+swift -D FLOWY_PACKAGE_CHECK "$REPO_ROOT/Sources/Flowy/AutoUpdater.swift" enclosure "$DMG_URL" || {
+  echo "Invalid appcast: enclosure URL" >&2
   exit 1
-fi
+}
+zsh "$REPO_ROOT/scripts/verify-package.sh" "$VERSION" "$DMG_PATH"
 
 mkdir -p "$(dirname "$OUT")"
+WORK="$(mktemp -d "$(dirname "$OUT")/.appcast.XXXXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+FEED="$WORK/appcast.xml"
 SIGNATURE_ATTRS="$(printf '%s' "$PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - "$DMG_PATH" | tr -d '\n')"
 PUB_DATE="$(LC_ALL=C TZ=UTC date '+%a, %d %b %Y %H:%M:%S +0000')"
 
-cat > "$OUT" <<EOF
+cat > "$FEED" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
@@ -156,4 +156,7 @@ $NOTES_ITEMS
 </rss>
 EOF
 
+printf '%s' "$PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - "$FEED"
+FLOWY_SPARKLE_PRIVATE_ED_KEY="$PRIVATE_KEY" zsh "$REPO_ROOT/scripts/verify-appcast.sh" "$VERSION" "$DMG_PATH" "$FEED"
+ln "$FEED" "$OUT"
 echo "Generated Sparkle appcast: $OUT"

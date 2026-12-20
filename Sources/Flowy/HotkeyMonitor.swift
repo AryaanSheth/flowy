@@ -6,13 +6,21 @@ final class HotkeyMonitor {
     var onStop: (() -> Void)?
 
     private var parsedHotkey: ParsedHotkey
-    private var mode: HotkeyMode
-    private var hotkeyRefs: [EventHotKeyRef] = []
+    private(set) var mode: HotkeyMode
+    private struct Registration {
+        let id: UInt32
+        let release: () -> Void
+    }
+    typealias Acquire = (UInt32, UInt32, EventHotKeyID) -> (() -> Void)?
+    private let acquire: Acquire
+    private var registrations: [UInt32: Registration] = [:]
     private var handlerRef: EventHandlerRef?
-    private var registeredIDs = Set<UInt32>()
-    private var keyHeld = false
+    private var held: (id: UInt32, generation: Int)?
+    private var lastEventTime: TimeInterval = -.infinity
+    private var processing = false
+    private var startingFromKey = false
     private var tapLatched = false
-    private var pressStartedAt: Date?
+    private var pressStartedAt: TimeInterval?
     private var gestureGeneration = 0
 
     private static var nextID: UInt32 = 1
@@ -24,19 +32,55 @@ final class HotkeyMonitor {
             | UInt32(Character("y").asciiValue!)
     )
 
-    init(hotkey: String, mode: HotkeyMode) throws {
+    var effectiveHotkey: String? {
+        guard !registrations.isEmpty else { return nil }
+        if parsedHotkey.commandOrControl, registrations.count == 1 {
+            let command = registrations[parsedHotkey.carbonModifierVariants[0]] != nil
+            return parsedHotkey.rawValue.split(separator: "+").map {
+                ["cmdorctrl", "commandorcontrol"].contains($0.trimmingCharacters(in: .whitespaces).lowercased())
+                    ? (command ? "Cmd" : "Ctrl") : String($0)
+            }.joined(separator: "+")
+        }
+        return parsedHotkey.rawValue
+    }
+
+    init(hotkey: String, mode: HotkeyMode, acquire: @escaping Acquire = HotkeyMonitor.register) throws {
         parsedHotkey = try ParsedHotkey.parse(hotkey)
         self.mode = mode
+        self.acquire = acquire
     }
 
     func update(hotkey: String, mode: HotkeyMode) throws {
-        parsedHotkey = try ParsedHotkey.parse(hotkey)
+        let candidate = try ParsedHotkey.parse(hotkey)
+        var next: [UInt32: Registration] = [:]
+        for modifiers in candidate.carbonModifierVariants {
+            if candidate.keyCode == parsedHotkey.keyCode, let existing = registrations[modifiers] {
+                next[modifiers] = existing
+                continue
+            }
+            let id = Self.nextID
+            Self.nextID &+= 1
+            if let release = acquire(UInt32(candidate.keyCode), modifiers, EventHotKeyID(signature: signature, id: id)) {
+                next[modifiers] = Registration(id: id, release: release)
+            }
+        }
+        guard !next.isEmpty, registrations.isEmpty || next.count == candidate.carbonModifierVariants.count else {
+            for (modifiers, acquired) in next where registrations[modifiers]?.id != acquired.id {
+                acquired.release()
+            }
+            throw FlowyError.message("Could not register '\(hotkey)'. Choose another shortcut.")
+        }
+        for (modifiers, old) in registrations where next[modifiers]?.id != old.id {
+            old.release()
+        }
+        registrations = next
+        parsedHotkey = candidate
         self.mode = mode
-        try registerCurrentHotkey()
+        resetRecordingGesture()
     }
 
     func start() throws {
-        stop()
+        guard handlerRef == nil else { return }
 
         var eventTypes = [
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
@@ -62,69 +106,48 @@ final class HotkeyMonitor {
             throw FlowyError.message("Could not install the global hotkey handler (\(handlerStatus)).")
         }
 
-        try registerCurrentHotkey()
+        do {
+            try update(hotkey: parsedHotkey.rawValue, mode: mode)
+        } catch {
+            stop()
+            throw error
+        }
     }
 
     func stop() {
-        for ref in hotkeyRefs {
-            UnregisterEventHotKey(ref)
-        }
-        hotkeyRefs.removeAll()
-        registeredIDs.removeAll()
+        for registration in registrations.values { registration.release() }
+        registrations.removeAll()
 
         if let handlerRef {
             RemoveEventHandler(handlerRef)
         }
         handlerRef = nil
 
-        keyHeld = false
+        held = nil
         resetRecordingGesture()
     }
 
+    func statusChanged(_ status: AppStatus) {
+        processing = status == .transcribing
+        if status != .recording || !startingFromKey { resetRecordingGesture() }
+    }
+
     func resetRecordingGesture() {
+        // Carbon may first deliver a previous gesture after this reset.
+        lastEventTime = max(lastEventTime, GetCurrentEventTime())
         gestureGeneration &+= 1
         tapLatched = false
         pressStartedAt = nil
     }
 
-    private func registerCurrentHotkey() throws {
-        for ref in hotkeyRefs {
-            UnregisterEventHotKey(ref)
+    private static func register(key: UInt32, modifiers: UInt32, id: EventHotKeyID) -> (() -> Void)? {
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(key, modifiers, id, GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &ref)
+        guard status == noErr, let ref else {
+            FlowyLog.warn("Hotkey variant skipped: status=\(status) modifiers=\(modifiers)")
+            return nil
         }
-        hotkeyRefs.removeAll()
-        registeredIDs.removeAll()
-
-        keyHeld = false
-        resetRecordingGesture()
-
-        for modifiers in parsedHotkey.carbonModifierVariants {
-            let id = Self.nextID
-            Self.nextID += 1
-
-            let hotkeyID = EventHotKeyID(signature: signature, id: id)
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(
-                UInt32(parsedHotkey.keyCode),
-                modifiers,
-                hotkeyID,
-                GetApplicationEventTarget(),
-                0,
-                &ref
-            )
-
-            if status == noErr, let ref {
-                hotkeyRefs.append(ref)
-                registeredIDs.insert(id)
-            } else {
-                // Skip conflicting variant (e.g. Ctrl+Shift+Space taken by macOS input sources)
-                // rather than aborting the entire registration.
-                FlowyLog.warn("Hotkey variant skipped: status=\(status) modifiers=\(modifiers)")
-            }
-        }
-
-        if hotkeyRefs.isEmpty {
-            throw FlowyError.message("Could not register global hotkey '\(parsedHotkey.rawValue)'. It may already be in use by macOS or another app.")
-        }
+        return { UnregisterEventHotKey(ref) }
     }
 
     private func handle(event: EventRef) -> OSStatus {
@@ -139,63 +162,76 @@ final class HotkeyMonitor {
             &hotkeyID
         )
 
-        guard idStatus == noErr, hotkeyID.signature == signature, registeredIDs.contains(hotkeyID.id) else {
-            return noErr
+        guard idStatus == noErr, hotkeyID.signature == signature else {
+            return OSStatus(eventNotHandledErr)
         }
 
-        let eventKind = GetEventKind(event)
-        if eventKind == UInt32(kEventHotKeyPressed) {
-            handlePressed()
-        } else if eventKind == UInt32(kEventHotKeyReleased) {
-            handleReleased()
-        }
+        let repeated = CopyEventCGEvent(event)?.takeRetainedValue().getIntegerValueField(.keyboardEventAutorepeat) ?? 0
+        return receive(id: hotkeyID.id, kind: GetEventKind(event), at: GetEventTime(event), repeated: repeated != 0)
+    }
 
+    @discardableResult
+    func receive(id: UInt32, kind: UInt32, at time: TimeInterval, repeated: Bool) -> OSStatus {
+        guard registrations.values.contains(where: { $0.id == id }) else { return OSStatus(eventNotHandledErr) }
+        switch kind {
+        case UInt32(kEventHotKeyPressed):
+            if !repeated { handlePressed(at: time, id: id) }
+        case UInt32(kEventHotKeyReleased):
+            handleReleased(at: time, id: id)
+        default:
+            return OSStatus(eventNotHandledErr)
+        }
         return noErr
     }
 
-    private func enqueue(_ action: (() -> Void)?) {
+    private func enqueue(start: Bool) {
         let generation = gestureGeneration
         DispatchQueue.main.async { [weak self] in
-            guard self?.gestureGeneration == generation else { return }
-            action?()
+            guard let self, self.gestureGeneration == generation else { return }
+            self.startingFromKey = start
+            defer { self.startingFromKey = false }
+            if start { self.onStart?() } else { self.onStop?() }
         }
     }
 
-    private func handlePressed() {
-        guard !keyHeld else { return }
-        keyHeld = true
+    func handlePressed(at time: TimeInterval = GetCurrentEventTime(), id: UInt32 = 0) {
+        guard time > lastEventTime, held?.generation != gestureGeneration else { return }
+        lastEventTime = time
+        held = (id, gestureGeneration)
+        guard !processing else { return }
 
         if mode == .toggle {
             tapLatched.toggle()
             pressStartedAt = nil
-            enqueue(tapLatched ? onStart : onStop)
+            enqueue(start: tapLatched)
             return
         }
 
         if tapLatched {
             tapLatched = false
             pressStartedAt = nil
-            enqueue(onStop)
+            enqueue(start: false)
             return
         }
 
-        pressStartedAt = Date()
-        enqueue(onStart)
+        pressStartedAt = time
+        enqueue(start: true)
     }
 
-    private func handleReleased() {
-        guard keyHeld else { return }
-        keyHeld = false
+    func handleReleased(at time: TimeInterval = GetCurrentEventTime(), id: UInt32 = 0) {
+        guard time >= lastEventTime, held?.id == id else { return }
+        lastEventTime = time
+        held = nil
 
         guard mode == .hold, let started = pressStartedAt else { return }
 
-        let elapsed = Date().timeIntervalSince(started)
+        let elapsed = time - started
         pressStartedAt = nil
 
         if elapsed < tapLatchThreshold {
             tapLatched = true
         } else {
-            enqueue(onStop)
+            enqueue(start: false)
         }
     }
 }
@@ -225,9 +261,8 @@ private struct ParsedHotkey {
 
     static func parse(_ raw: String) throws -> ParsedHotkey {
         let parts = raw
-            .split(separator: "+")
+            .split(separator: "+", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
 
         guard let keyPart = parts.last else {
             throw FlowyError.message("Hotkey cannot be empty")
@@ -249,6 +284,9 @@ private struct ParsedHotkey {
             default:
                 throw FlowyError.message("Unsupported hotkey modifier: \(part)")
             }
+        }
+        guard !hotkey.commandOrControl || (!hotkey.command && !hotkey.control) else {
+            throw FlowyError.message("Choose Command or Control, or use CmdOrCtrl alone.")
         }
         return hotkey
     }

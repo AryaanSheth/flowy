@@ -8,8 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var settingsController: SettingsWindowController?
     private var overlayController: OverlayWindowController?
     private var hotkeyMonitor: HotkeyMonitor?
-    private var shortcutAvailable = false
-    private var shortcutStarted = false
+    private var shortcutAvailable: Bool {
+        hotkeyMonitor?.effectiveHotkey == model.config.hotkey && hotkeyMonitor?.mode == model.config.hotkeyMode
+    }
+    private var menuShortcutItem: NSMenuItem?
     private var hotkeyUpdatePending = false
     private var menuStatusItem: NSMenuItem?
     private var menuOutputItem: NSMenuItem?
@@ -18,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var menuErrorItem: NSMenuItem?
     private var startRecordingItem: NSMenuItem?
     private var stopRecordingItem: NSMenuItem?
+    private var cancelRecordingItem: NSMenuItem?
     private var checkForUpdatesItem: NSMenuItem?
     private var allowQuit = false
     private var onboardingController: OnboardingWindowController?
@@ -47,13 +50,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.onStatusChanged = { [weak self] status in
             guard let self else { return }
             self.onboardingController?.setup.statusChanged(status)
-            if status != .recording { self.resetPendingShortcut() }
+            self.hotkeyMonitor?.statusChanged(status)
             if status == .idle && self.hotkeyUpdatePending { self.installHotkey() }
             self.applyStatus(status)
             self.playFeedbackSound(for: status)
         }
         model.onHotkeyChanged = { [weak self] _ in
             self?.installHotkey()
+        }
+        model.onRecordingHUD = { [weak self] state in
+            self?.overlayController?.show(state)
         }
         model.onAudioLevelChanged = { [weak self] level in
             self?.overlayController?.update(level: level)
@@ -80,18 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.installHotkey()
         }
 
-        // First-launch hotkey seed: re-register via update() 500 ms after the
-        // initial start() call. On macOS 26 the first-ever registration doesn't
-        // deliver events; the update() path (unregister → re-register) does.
-        // Guarded by a UserDefaults flag so it only runs once per install.
-        if !UserDefaults.standard.bool(forKey: Self.hotkeySeededKey) {
-            UserDefaults.standard.set(true, forKey: Self.hotkeySeededKey)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self, !self.shortcutStarted else { return }
-                self.installHotkey()
-            }
-        }
-
         if UserDefaults.standard.bool(forKey: Self.setupCompletedKey) {
             DispatchQueue.main.async { [weak self] in
                 self?.model.warmUpAuthorizedRecognition()
@@ -105,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidBecomeActive(_ notification: Notification) {
         model.refreshPermissions()
         updateOutputItem()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hotkeyMonitor?.stop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -200,6 +198,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menuStatusItem = statusRow
         menu.addItem(statusRow)
 
+        let shortcutRow = NSMenuItem(title: "Shortcut: Starting…", action: nil, keyEquivalent: "")
+        shortcutRow.isEnabled = false
+        menuShortcutItem = shortcutRow
+        menu.addItem(shortcutRow)
+
         let outputRow = NSMenuItem(title: "Output: \(model.config.outputMode.title)", action: nil, keyEquivalent: "")
         outputRow.isEnabled = false
         menuOutputItem = outputRow
@@ -230,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         stopRecordingItem = stopItem
         menu.addItem(startItem)
         menu.addItem(stopItem)
+        let cancelItem = NSMenuItem(title: "Cancel Recording", action: #selector(cancelRecording), keyEquivalent: "")
+        cancelRecordingItem = cancelItem
+        menu.addItem(cancelItem)
         if let autoUpdater, autoUpdater.isAvailable {
             menu.addItem(.separator())
             let updateItem = NSMenuItem(title: "Check for Updates...", action: #selector(checkForUpdates), keyEquivalent: "")
@@ -249,36 +255,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func installHotkey() {
         guard model.status == .idle else {
             hotkeyUpdatePending = true
+            onboardingController?.setup.shortcutAvailable = shortcutAvailable
             return
         }
         hotkeyUpdatePending = false
         let hotkey = model.config.hotkey
         let mode = model.config.hotkeyMode
         do {
-            if hotkeyMonitor == nil {
-                hotkeyMonitor = try HotkeyMonitor(hotkey: hotkey, mode: mode)
-                hotkeyMonitor?.onStart = { [weak self] in self?.shortcutPressed() }
-                hotkeyMonitor?.onStop = { [weak self] in
-                    guard let self, self.shortcutStarted else { return }
-                    self.shortcutStarted = false
-                    self.model.stopRecording()
-                }
-                try hotkeyMonitor?.start()
+            if let hotkeyMonitor {
+                try hotkeyMonitor.update(hotkey: hotkey, mode: mode)
             } else {
-                try hotkeyMonitor?.update(hotkey: hotkey, mode: mode)
+                let monitor = try HotkeyMonitor(hotkey: hotkey, mode: mode)
+                if !UserDefaults.standard.bool(forKey: Self.hotkeySeededKey) {
+                    try monitor.start()
+                    monitor.stop()
+                    UserDefaults.standard.set(true, forKey: Self.hotkeySeededKey)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        guard let self, self.hotkeyMonitor == nil else { return }
+                        self.installHotkey()
+                    }
+                    return
+                }
+                monitor.onStart = { [weak self] in self?.shortcutPressed() }
+                monitor.onStop = { [weak self] in self?.stopRecording() }
+                try monitor.start()
+                hotkeyMonitor = monitor
             }
-            shortcutAvailable = true
         } catch {
-            shortcutAvailable = false
-            model.lastError = error.localizedDescription
+            let fallback = hotkeyMonitor?.effectiveHotkey.map { " Still using \($0)." } ?? ""
+            model.lastError = error.localizedDescription + fallback
             FlowyLog.error("Hotkey setup failed: \(error.localizedDescription)")
-            NSLog("Hotkey setup failed: \(error.localizedDescription)")
+        }
+        if let monitor = hotkeyMonitor, let effective = monitor.effectiveHotkey {
+            menuShortcutItem?.title = "Shortcut: \(effective) (\(monitor.mode.title))"
+        } else {
+            menuShortcutItem?.title = "Shortcut unavailable — use Start Recording"
         }
         onboardingController?.setup.shortcutAvailable = shortcutAvailable
     }
 
     private func shortcutPressed() {
-        shortcutStarted = true
         if model.status == .idle {
             if let controller = onboardingController, controller.isKey {
                 controller.setup.start()
@@ -288,18 +304,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } else if model.status == .recording {
             model.stopRecording()
         }
-        if model.status != .recording { resetPendingShortcut() }
-    }
-
-    private func resetPendingShortcut() {
-        guard shortcutStarted else { return }
-        shortcutStarted = false
-        hotkeyMonitor?.resetRecordingGesture()
+        if model.status != .recording { hotkeyMonitor?.resetRecordingGesture() }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem === startRecordingItem { return model.status == .idle && onboardingController?.isKey != true }
         if menuItem === stopRecordingItem { return model.status == .recording }
+        if menuItem === cancelRecordingItem { return model.status != .idle }
         return true
     }
 
@@ -319,14 +330,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updateOutputItem()
         startRecordingItem?.isEnabled = status == .idle
         stopRecordingItem?.isEnabled = status == .recording
+        cancelRecordingItem?.isEnabled = status != .idle
         updateMenuError(model.lastError)
         updateMenuStats(model.stats)
-        overlayController?.update(status: status)
     }
 
     private func updateOutputItem() {
         let mode = model.permissions.accessibilityTrusted ? model.config.outputMode : .clipboard
-        menuOutputItem?.title = onboardingController?.setup.capturing == true ? "Output: Practice preview" : "Output: \(mode.title)"
+        menuOutputItem?.title = onboardingController?.setup.capturing == true ? "Output: Practice preview" : "Default output: \(mode.title)"
     }
 
     private func playFeedbackSound(for status: AppStatus) {
@@ -385,6 +396,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.stopRecording()
     }
 
+    @objc private func cancelRecording() {
+        model.cancelRecording()
+    }
+
     @objc private func checkForUpdates(_ sender: Any?) {
         autoUpdater?.checkForUpdates(sender)
     }
@@ -407,8 +422,8 @@ private extension AppStatus {
     var menuTitle: String {
         switch self {
         case .idle: return "Ready"
-        case .recording: return "Rec"
-        case .transcribing: return "Writing"
+        case .recording: return "Listening"
+        case .transcribing: return "Transcribing"
         }
     }
 

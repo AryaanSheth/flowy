@@ -1,249 +1,144 @@
 import AppKit
 import SwiftUI
 
+enum RecordingHUD: Equatable {
+    case starting, listening, processing, preview
+    case blocked(String)
+    case recognitionFailed
+    case cancelled(checkField: Bool)
+    case delivery(TextOutput.Outcome)
+
+    var status: FloweyDesign.SessionStatus {
+        switch self {
+        case .starting: return .starting
+        case .listening: return .listening
+        case .processing: return .processing
+        case .preview: return .ready
+        case .cancelled: return .cancelled
+        case .delivery(.inserted), .delivery(.insertedWithoutCopy): return .inserted
+        case .delivery(.requested): return .insertionRequested
+        case .delivery(.copied): return .copied
+        case .blocked, .recognitionFailed, .delivery(.failed): return .failed
+        }
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .preview: return "Practice complete"
+        case .blocked: return "Recording didn’t start"
+        case .recognitionFailed: return "No transcript"
+        default: return status.label
+        }
+    }
+
+    var detail: String? {
+        switch self {
+        case .blocked(let reason): return reason
+        case .recognitionFailed: return "Check the microphone and the Flowy menu for details."
+        case .preview: return "Private preview only."
+        case .cancelled(true): return "Check the original field for partial text."
+        case .delivery(.insertedWithoutCopy): return "Clipboard copy unconfirmed."
+        case .delivery(.requested(let copied)):
+            return "Check the field before pasting. " + (copied ? "Final text copied." : "Final text in History.")
+        case .delivery(.copied): return "Check the original field before pasting."
+        case .delivery(.failed): return "Check the field. Recover the final text from History."
+        case .starting, .listening, .processing, .cancelled(false), .delivery(.inserted): return nil
+        }
+    }
+
+    var terminal: Bool {
+        switch self {
+        case .starting, .listening, .processing: return false
+        case .blocked, .preview, .recognitionFailed, .delivery, .cancelled: return true
+        }
+    }
+}
+
 @MainActor
 final class OverlayWindowController {
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
     private let panel: NSPanel
-    private let overlayModel = OverlayModel()
+    private let model = OverlayModel()
     private var hideWorkItem: DispatchWorkItem?
 
     init() {
-        panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 58, height: 30),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
+        panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                      backing: .buffered, defer: true)
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        panel.contentView = NSHostingView(rootView: OverlayPill(model: overlayModel))
     }
 
-    func update(status: AppStatus) {
+    func prepare(_ state: RecordingHUD, availableWidth: CGFloat) -> NSPanel {
         hideWorkItem?.cancel()
         hideWorkItem = nil
+        model.listening = state == .listening
+        model.level = 0
+        let host = NSHostingView(rootView: OverlayPill(state: state, model: model)
+            .frame(width: state.detail == nil ? nil : min(280, availableWidth))
+            .fixedSize(horizontal: false, vertical: true))
+        host.sizingOptions = [.intrinsicContentSize]
+        panel.contentView = host
+        panel.setContentSize(host.intrinsicContentSize)
+        host.layoutSubtreeIfNeeded()
+        return panel
+    }
 
-        switch status {
-        case .recording, .transcribing:
-            overlayModel.status = status
-            if status == .transcribing {
-                overlayModel.updateLevel(0)
-            }
-            positionPanel()
-            panel.orderFrontRegardless()
-
-        case .idle:
-            overlayModel.updateLevel(0)
+    func show(_ state: RecordingHUD) {
+        guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        let panel = prepare(state, availableWidth: frame.width - 24)
+        let size = panel.frame.size
+        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 12))
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        if state.terminal {
             let item = DispatchWorkItem { [weak panel] in panel?.orderOut(nil) }
             hideWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (state.detail == nil ? 1.5 : 5), execute: item)
         }
     }
 
     func update(level: Double) {
-        overlayModel.updateLevel(level)
-    }
-
-    private func positionPanel() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let frame = screen.frame
-        let size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(
-            x: frame.midX - size.width / 2,
-            y: frame.maxY - size.height - 20
-        ))
+        if model.listening { model.level = level }
     }
 }
-
-// MARK: – Model
 
 @MainActor
 private final class OverlayModel: ObservableObject {
-    @Published var status: AppStatus = .recording
-    @Published var audioLevel: Double = 0
-
-    private var targetLevel: Double = 0
-    private var smoothingWorkItem: DispatchWorkItem?
-
-    func updateLevel(_ rawLevel: Double) {
-        let clamped = min(1, max(0, rawLevel))
-        targetLevel = clamped < 0.025 ? 0 : pow((clamped - 0.025) / 0.975, 0.58)
-        scheduleSmoothingTickIfNeeded()
-    }
-
-    private func scheduleSmoothingTickIfNeeded() {
-        guard smoothingWorkItem == nil else { return }
-
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.smoothingWorkItem = nil
-            self.stepSmoothedLevel()
-
-            if abs(self.targetLevel - self.audioLevel) > 0.001 || self.audioLevel > 0.001 {
-                self.scheduleSmoothingTickIfNeeded()
-            }
-        }
-        smoothingWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30.0, execute: item)
-    }
-
-    private func stepSmoothedLevel() {
-        let smoothing = targetLevel > audioLevel ? 0.22 : 0.085
-        let next = audioLevel + (targetLevel - audioLevel) * smoothing
-        audioLevel = next < 0.006 && targetLevel == 0 ? 0 : next
-    }
+    var listening = false
+    @Published var level: Double = 0
 }
-
-// MARK: – Pill
 
 private struct OverlayPill: View {
+    let state: RecordingHUD
     @ObservedObject var model: OverlayModel
-
-    @State private var transcribingPulse = false
-
-    var body: some View {
-        ZStack {
-            Capsule(style: .continuous)
-                .fill(statusColor.opacity(glowOpacity * 0.72))
-                .frame(width: 36 + level * 3, height: 13 + level)
-                .blur(radius: 3.5)
-
-            ZStack {
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(white: 0.13),
-                                Color(red: 0.03, green: 0.13, blue: 0.13)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
-                WaveMark(
-                    level: level,
-                    color: statusColor,
-                    isTranscribing: model.status == .transcribing,
-                    pulse: transcribingPulse
-                )
-                .frame(width: 43, height: 14)
-
-                Capsule(style: .continuous)
-                    .strokeBorder(statusColor.opacity(model.status == .recording ? 0.32 : 0.16), lineWidth: 0.5)
-            }
-            .frame(width: 43, height: 15)
-            .clipShape(Capsule(style: .continuous))
-        }
-        .compositingGroup()
-        .shadow(color: statusColor.opacity(model.status == .recording ? 0.18 : 0.08), radius: 3.5, x: 0, y: 0)
-        .shadow(color: .black.opacity(0.38), radius: 3, x: 0, y: 1)
-        .padding(6)
-        .animation(.easeInOut(duration: 0.22), value: model.status)
-        .onAppear { updatePulse(for: model.status) }
-        .onChange(of: model.status) { updatePulse(for: $0) }
-    }
-
-    private var level: CGFloat {
-        CGFloat(min(1, max(0, model.audioLevel)))
-    }
-
-    private var statusColor: Color {
-        switch model.status {
-        case .idle: return Color.white.opacity(0.35)
-        case .recording: return Color(red: 0.10, green: 0.80, blue: 0.72)
-        case .transcribing: return Color.white.opacity(0.55)
-        }
-    }
-
-    private var glowOpacity: Double {
-        switch model.status {
-        case .recording: return 0.16 + Double(level) * 0.32
-        case .transcribing: return transcribingPulse ? 0.22 : 0.08
-        case .idle: return 0.04
-        }
-    }
-
-    private func updatePulse(for status: AppStatus) {
-        switch status {
-        case .transcribing:
-            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
-                transcribingPulse = true
-            }
-        case .idle, .recording:
-            withAnimation(.easeOut(duration: 0.2)) {
-                transcribingPulse = false
-            }
-        }
-    }
-}
-
-private struct WaveMark: View {
-    let level: CGFloat
-    let color: Color
-    let isTranscribing: Bool
-    let pulse: Bool
-
-    @State private var startedAt = Date()
-
-    private struct Stroke {
-        let y: CGFloat
-        let thickness: CGFloat
-        let amplitude: CGFloat
-        let opacity: Double
-        let drift: CGFloat
-    }
-
-    private let strokes: [Stroke] = [
-        Stroke(y: 0.28, thickness: 0.9, amplitude: 1.3, opacity: 0.46, drift: 0.34),
-        Stroke(y: 0.50, thickness: 1.6, amplitude: 2.0, opacity: 0.94, drift: 0.44),
-        Stroke(y: 0.72, thickness: 0.7, amplitude: 1.0, opacity: 0.38, drift: 0.28),
-    ]
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 1.0 / 20.0)) { timeline in
-            Canvas { context, size in
-                let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
-                let reactiveLevel = min(1, max(0, level))
-                let transcribingLevel: CGFloat = pulse ? 0.44 : 0.18
-                let drawLevel = isTranscribing ? transcribingLevel : max(0.06, reactiveLevel)
-                let voiceMotion = isTranscribing ? 0.18 : max(0, reactiveLevel - 0.02)
-                let driftRate: CGFloat = isTranscribing ? 0.055 : (voiceMotion > 0 ? 0.16 + voiceMotion * 0.28 : 0)
-
-                for (index, stroke) in strokes.enumerated() {
-                    var path = Path()
-                    let midY = size.height * stroke.y
-                    let breath = sin(CGFloat(elapsed) * 0.24 + CGFloat(index) * 1.2)
-                    let amplitude = stroke.amplitude * (0.20 + drawLevel * 1.65) * (0.92 + breath * 0.08)
-                    let phase = CGFloat(elapsed) * driftRate * stroke.drift + CGFloat(index) * 0.9
-                    let step: CGFloat = 1
-
-                    let horizontalBleed: CGFloat = 2
-                    let drawableWidth = max(1, size.width + horizontalBleed * 2)
-
-                    path.move(to: CGPoint(x: -horizontalBleed, y: midY))
-                    var x: CGFloat = -horizontalBleed
-                    while x <= drawableWidth {
-                        let progress = (x + horizontalBleed) / drawableWidth
-                        let wave = sin(progress * .pi * 2.0 + phase)
-                        let smallerWave = sin(progress * .pi * 3.0 + phase * 0.6) * 0.08
-                        let voiceRipple = sin(progress * .pi * 5.0 + CGFloat(elapsed) * 2.6 + CGFloat(index)) * voiceMotion * 0.16
-                        let y = midY + (wave + smallerWave + voiceRipple) * amplitude
-                        path.addLine(to: CGPoint(x: x, y: y))
-                        x += step
-                    }
-
-                    context.stroke(
-                        path,
-                        with: .color(color.opacity(stroke.opacity)),
-                        style: StrokeStyle(lineWidth: stroke.thickness, lineCap: .round, lineJoin: .round)
-                    )
-                }
+        if let detail = state.detail {
+            VStack(spacing: FloweyDesign.Space.tight) {
+                FloweyDesign.StatusLabel(title: state.title, symbol: state.status.symbol, tone: state.status.tone)
+                Text(detail)
+                    .font(FloweyDesign.TypeStyle.detail)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(FloweyDesign.Space.related)
+            .background(FloweyDesign.canvas, in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(contrast == .increased ? Color.primary : Color(nsColor: .separatorColor))
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            FloweyDesign.SessionPill(status: state.status, level: model.level)
         }
     }
 }

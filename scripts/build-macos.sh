@@ -6,17 +6,8 @@ BUNDLE_ID="com.flowy.app"
 VERSION="${FLOWY_VERSION:-0.8.1}"
 MIN_MACOS="13.0"
 
-sparkle_build_version() {
-  local version="$1"
-  local major minor patch
-  IFS='.' read -r major minor patch <<< "$version"
-  major="${major:-0}"
-  minor="${minor:-0}"
-  patch="${patch:-0}"
-  printf '%d' "$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))"
-}
-
 REPO_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+source "$REPO_ROOT/scripts/package-version.sh"
 CONFIGURATION="release"
 CHECK_ONLY=0
 CLEAN=0
@@ -72,10 +63,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ ! "$VERSION" =~ '^[0-9]+[.][0-9]+[.][0-9]+$' ]]; then
-  echo "Version must be numeric semantic version X.Y.Z, got: $VERSION" >&2
-  exit 2
-fi
+BUNDLE_VERSION="$(sparkle_build_version "$VERSION")"
 
 cd "$REPO_ROOT"
 
@@ -91,12 +79,16 @@ MODULE_CACHE="$REPO_ROOT/.build/module-cache"
 SPARKLE_FRAMEWORK_PATH="${FLOWY_SPARKLE_FRAMEWORK_PATH:-$REPO_ROOT/vendor/Sparkle/Sparkle.framework}"
 SPARKLE_PUBLIC_ED_KEY="${FLOWY_SPARKLE_PUBLIC_ED_KEY:-}"
 SPARKLE_FEED_URL="${FLOWY_SPARKLE_FEED_URL:-https://github.com/AryaanSheth/flowy/releases/latest/download/appcast.xml}"
-BUNDLE_VERSION="$(sparkle_build_version "$VERSION")"
-
-if [[ "$CLEAN" -eq 1 ]]; then
-  rm -rf "$BUILD_ROOT" "$APP_BUNDLE"
+if [[ -n "$SPARKLE_PUBLIC_ED_KEY" && ! -d "$SPARKLE_FRAMEWORK_PATH" ]]; then
+  echo "Configured updater requires Sparkle.framework" >&2
+  exit 1
 fi
 
+if [[ "$CLEAN" -eq 1 ]]; then
+  rm -rf "$BUILD_ROOT"
+fi
+
+rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$RESOURCES"
 
 # Build via SwiftPM so package dependencies (WhisperKit and its transitive
@@ -118,15 +110,14 @@ if [[ -d "$SPARKLE_FRAMEWORK_PATH" ]]; then
   )
 
   mkdir -p "$FRAMEWORKS_DIR"
-  rm -rf "$FRAMEWORKS_DIR/Sparkle.framework"
   cp -R "$SPARKLE_FRAMEWORK_PATH" "$FRAMEWORKS_DIR/Sparkle.framework"
   echo "Bundling Sparkle.framework"
 
   if [[ -n "$SPARKLE_PUBLIC_ED_KEY" ]]; then
-    SPARKLE_PLIST="  <key>SUFeedURL</key>
-  <string>$SPARKLE_FEED_URL</string>
-  <key>SUPublicEDKey</key>
-  <string>$SPARKLE_PUBLIC_ED_KEY</string>
+    SPARKLE_PLIST="  <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
   <key>SUEnableAutomaticChecks</key>
   <true/>
   <key>SUAutomaticallyUpdate</key>
@@ -198,9 +189,20 @@ $SPARKLE_PLIST
 </plist>
 EOF
 
+if [[ -n "$SPARKLE_PUBLIC_ED_KEY" ]]; then
+  plutil -insert SUFeedURL -string "$SPARKLE_FEED_URL" "$APP_BUNDLE/Contents/Info.plist"
+  plutil -insert SUPublicEDKey -string "$SPARKLE_PUBLIC_ED_KEY" "$APP_BUNDLE/Contents/Info.plist"
+fi
+
 if command -v codesign >/dev/null 2>&1; then
   CODESIGN_IDENTITY="${FLOWY_CODESIGN_IDENTITY:--}"
-  sign() { codesign --force --sign "$CODESIGN_IDENTITY" "$1" >/dev/null; }
+  sign() {
+    if [[ "$CODESIGN_IDENTITY" == - ]]; then
+      codesign --force --sign - "$1"
+    else
+      codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$1"
+    fi
+  }
 
   # Sparkle's installer helpers must be signed individually, inside-out.
   # `--deep` signs nested code in the wrong order (and is unsupported for
@@ -220,6 +222,7 @@ if command -v codesign >/dev/null 2>&1; then
   sign "$APP_BUNDLE"
 fi
 
+zsh "$REPO_ROOT/scripts/verify-package.sh" "$VERSION" "$APP_BUNDLE"
 echo "Built: $APP_BUNDLE"
 /usr/bin/file "$EXECUTABLE"
 

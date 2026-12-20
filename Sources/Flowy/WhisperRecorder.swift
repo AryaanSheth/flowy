@@ -1,54 +1,29 @@
-import AudioToolbox
 import AVFoundation
 import WhisperKit
 
-/// Local Whisper recognition backend (WhisperKit / CoreML).
-///
-/// ponytail: v1 does not stream partials or run VAD — Whisper transcribes the
-/// whole utterance on stop. Live streaming injection, live WPM, and silence
-/// auto-stop only work on the Apple backend. Add chunked streaming
-/// (WhisperKit AudioStreamTranscriber) if/when the on-stop latency matters.
+@MainActor
 final class WhisperRecorder {
-    private let engine = AVAudioEngine()
-    private let targetFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
-    )!
-
-    // A single in-flight model load, reused across recordings until the model changes.
+    private var capture: AudioCapture?
+    private var samples: WhisperSamples?
     private var loadTask: Task<WhisperKit, Error>?
     private var loadedModelName = ""
-
-    // Per-recording state. `samples` is written on the audio thread and read on
-    // stop() after the tap is removed and the engine flushed, so no lock needed.
-    // ponytail: relies on removeTap()/engine.stop() draining in-flight callbacks.
     private var generation = 0
-    private var stopping = false
-    private var tapInstalled = false
-    private var converter: AVAudioConverter?
-    private var samples: [Float] = []
-    private var currentModel = "base"
+    private var transcription: Task<Void, Never>?
     private var completion: ((Result<String, Error>) -> Void)?
-    private var onLevel: ((Double) -> Void)?
-    private var lastLevelSentAt: TimeInterval = 0
 
-    // MARK: – Warm-up
-
-    /// Kick off model load (and first-run download) ahead of recording.
     func warmUp(model: String) {
-        _ = modelTask(for: model)
-    }
-
-    private func modelTask(for model: String) -> Task<WhisperKit, Error> {
-        if let loadTask, loadedModelName == model { return loadTask }
+        guard completion == nil, loadTask == nil || loadedModelName != model else { return }
+        loadTask?.cancel()
         loadedModelName = model
-        let task = Task { () -> WhisperKit in
-            try await WhisperKit(WhisperKitConfig(model: model))
+        loadTask = Task { [weak self] in
+            do {
+                return try await WhisperKit(WhisperKitConfig(model: model))
+            } catch {
+                if !Task.isCancelled, self?.loadedModelName == model { self?.loadTask = nil }
+                throw error
+            }
         }
-        loadTask = task
-        return task
     }
-
-    // MARK: – Recording
 
     func start(
         deviceUID: String?,
@@ -56,131 +31,129 @@ final class WhisperRecorder {
         onLevel: ((Double) -> Void)? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) throws {
+        guard self.completion == nil else { throw FlowyError.message("Recording already active") }
+        let input = try AudioCapture(deviceUID: deviceUID)
+        let audio = try WhisperSamples(format: input.format)
         generation &+= 1
-        stopping = false
-        samples.removeAll(keepingCapacity: true)
-        currentModel = model
-        self.completion = completion
-        self.onLevel = onLevel
-        lastLevelSentAt = 0
-
+        let id = generation
+        try input.start(onLevel: onLevel, interrupted: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.generation == id, self.capture != nil else { return }
+                self.deliver(.failure(FlowyError.message("Microphone configuration changed")), generation: id)
+            }
+        }, append: audio.append)
         warmUp(model: model)
-        try configureInputDevice(uid: deviceUID)
-
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else {
-            throw FlowyError.message("No microphone input format is available")
-        }
-        converter = AVAudioConverter(from: format, to: targetFormat)
-
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.appendBuffer(buffer)
-        }
-        tapInstalled = true
-
-        try engine.start()
+        capture = input
+        samples = audio
+        self.completion = completion
     }
 
     func stop() {
-        guard !stopping else { return }
-        stopping = true
-
-        if tapInstalled {
-            engine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
-        engine.stop()
-        onLevel?(0)
-
-        let audio = samples
-        let model = currentModel
-        let gen = generation
-        Task { [weak self] in
-            guard let self else { return }
+        guard let capture, let samples else { return }
+        capture.stop()
+        self.capture = nil
+        self.samples = nil
+        let id = generation
+        let model = loadTask
+        transcription = Task { [weak self] in
+            guard self?.generation == id, !Task.isCancelled else { return }
             do {
+                let audio = try samples.finish()
                 guard !audio.isEmpty else {
-                    self.deliver(.success(""), gen: gen)
+                    self?.deliver(.success(""), generation: id)
                     return
                 }
-                let whisper = try await self.modelTask(for: model).value
+                guard let model else { throw FlowyError.message("Whisper model failed to load. Try again.") }
+                let whisper = try await model.value
+                guard self?.generation == id, !Task.isCancelled else { return }
                 let results = try await whisper.transcribe(audioArray: audio)
-                let text = results.map(\.text).joined(separator: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                self.deliver(.success(text), gen: gen)
+                try Task.checkCancellation()
+                self?.deliver(.success(results.map(\.text).joined(separator: " ")), generation: id)
             } catch {
-                self.deliver(.failure(error), gen: gen)
+                self?.deliver(.failure(error), generation: id)
             }
         }
     }
 
-    // MARK: – Audio capture
-
-    private func appendBuffer(_ buffer: AVAudioPCMBuffer) {
-        if let onLevel,
-           SpeechRecorder.shouldEmitLevel(
-               now: ProcessInfo.processInfo.systemUptime,
-               lastSentAt: &lastLevelSentAt
-           ) {
-            onLevel(SpeechRecorder.normalizedLevel(from: buffer))
+    func cancel() {
+        generation &+= 1
+        if let transcription {
+            transcription.cancel()
+            loadTask?.cancel()
+            loadTask = nil
         }
+        transcription = nil
+        capture?.stop()
+        capture = nil
+        samples = nil
+        completion = nil
+    }
 
-        guard let converter, buffer.frameLength > 0 else { return }
-        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
-        guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
+    private func deliver(_ result: Result<String, Error>, generation id: Int) {
+        guard generation == id, let callback = completion else { return }
+        transcription = nil
+        cancel()
+        callback(result)
+    }
+}
 
-        var fed = false
+final class WhisperSamples {
+    private let converter: AVAudioConverter
+    private var samples = [Float]()
+    private var failure: Error?
+
+    init(format: AVAudioFormat) throws {
+        guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                         channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: format, to: target) else {
+            throw FlowyError.message("Cannot convert microphone audio for Whisper")
+        }
+        self.converter = converter
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        guard failure == nil, buffer.frameLength > 0 else { return }
+        do {
+            guard buffer.format == converter.inputFormat else {
+                throw FlowyError.message("Microphone format changed")
+            }
+            try convert(buffer)
+        } catch {
+            failure = error
+        }
+    }
+
+    func finish() throws -> [Float] {
+        if let failure { throw failure }
+        try convert(nil)
+        guard samples.allSatisfy(\.isFinite) else { throw FlowyError.message("Invalid microphone samples") }
+        return samples.contains(where: { $0 != 0 }) ? samples : []
+    }
+
+    private func convert(_ buffer: AVAudioPCMBuffer?) throws {
+        guard let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: 4096) else {
+            throw FlowyError.message("Cannot allocate Whisper audio buffer")
+        }
+        var pending = buffer
         var error: NSError?
-        converter.convert(to: out, error: &error) { _, status in
-            if fed {
-                status.pointee = .noDataNow
-                return nil
+        while true {
+            output.frameLength = 0
+            let status = converter.convert(to: output, error: &error) { _, status in
+                guard let input = pending else {
+                    status.pointee = buffer == nil ? .endOfStream : .noDataNow
+                    return nil
+                }
+                pending = nil
+                status.pointee = .haveData
+                return input
             }
-            fed = true
-            status.pointee = .haveData
-            return buffer
-        }
-        if let error {
-            FlowyLog.warn("Whisper resample failed: \(error.localizedDescription)")
-            return
-        }
-        if let channel = out.floatChannelData, out.frameLength > 0 {
-            samples.append(contentsOf: UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
-        }
-    }
-
-    private func deliver(_ result: Result<String, Error>, gen: Int) {
-        Task { @MainActor in
-            guard gen == self.generation else { return }
-            let callback = self.completion
-            self.completion = nil
-            callback?(result)
-        }
-    }
-
-    // MARK: – Device configuration
-
-    // ponytail: duplicated from SpeechRecorder rather than extracted — two call
-    // sites, ~15 lines. Extract to a shared helper if a third backend appears.
-    private func configureInputDevice(uid: String?) throws {
-        guard let uid, !uid.isEmpty else { return }
-        guard var deviceID = AudioDeviceManager.audioDeviceID(forUID: uid) else {
-            throw FlowyError.message("Selected input device was not found")
-        }
-        guard let audioUnit = engine.inputNode.audioUnit else {
-            throw FlowyError.message("No microphone audio unit is available")
-        }
-        let status = AudioUnitSetProperty(
-            audioUnit,
-            kAudioOutputUnitProperty_CurrentDevice,
-            kAudioUnitScope_Global,
-            0,
-            &deviceID,
-            UInt32(MemoryLayout<AudioDeviceID>.size)
-        )
-        guard status == noErr else {
-            throw FlowyError.message("Could not switch to the selected microphone")
+            if let error { throw error }
+            guard status != .error, let channel = output.floatChannelData,
+                  status != .haveData || output.frameLength > 0 else {
+                throw FlowyError.message("Whisper audio conversion failed")
+            }
+            samples.append(contentsOf: UnsafeBufferPointer(start: channel[0], count: Int(output.frameLength)))
+            if status != .haveData { return }
         }
     }
 }

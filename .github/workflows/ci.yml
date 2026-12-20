@@ -28,20 +28,10 @@ jobs:
       - name: Verify app version override
         run: |
           PLIST="target/debug/bundle/macos/Flowy.app/Contents/Info.plist"
-          SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
-          BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$FLOWY_CI_VERSION"
           EXPECTED_BUILD="$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))"
-
-          if [[ "$SHORT_VERSION" != "$FLOWY_CI_VERSION" ]]; then
-            echo "CFBundleShortVersionString mismatch: expected $FLOWY_CI_VERSION, got $SHORT_VERSION" >&2
-            exit 1
-          fi
-
-          if [[ "$BUILD_VERSION" != "$EXPECTED_BUILD" ]]; then
-            echo "CFBundleVersion mismatch: expected $EXPECTED_BUILD, got $BUILD_VERSION" >&2
-            exit 1
-          fi
+          plutil -extract CFBundleShortVersionString raw -expect string -n "$PLIST" | cmp - <(printf %s "$FLOWY_CI_VERSION")
+          plutil -extract CFBundleVersion raw -expect string -n "$PLIST" | cmp - <(printf %s "$EXPECTED_BUILD")
 
       - name: Run Swift tests
         run: swift test
@@ -50,53 +40,27 @@ jobs:
         run: scripts/build-macos.sh --release --check-only --clean --version "$FLOWY_CI_VERSION"
 
       - name: Package release candidate DMG
-        run: scripts/package-dmg.sh "$FLOWY_CI_VERSION"
+        run: scripts/package-dmg.sh "$FLOWY_CI_VERSION" --ci-headless
 
       - name: Verify release candidate metadata
         run: |
           PLIST="target/release/bundle/macos/Flowy.app/Contents/Info.plist"
-          SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
-          BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$FLOWY_CI_VERSION"
           EXPECTED_BUILD="$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))"
+          plutil -extract CFBundleShortVersionString raw -expect string -n "$PLIST" | cmp - <(printf %s "$FLOWY_CI_VERSION")
+          plutil -extract CFBundleVersion raw -expect string -n "$PLIST" | cmp - <(printf %s "$EXPECTED_BUILD")
 
-          if [[ "$SHORT_VERSION" != "$FLOWY_CI_VERSION" ]]; then
-            echo "CFBundleShortVersionString mismatch: expected $FLOWY_CI_VERSION, got $SHORT_VERSION" >&2
-            exit 1
-          fi
-
-          if [[ "$BUILD_VERSION" != "$EXPECTED_BUILD" ]]; then
-            echo "CFBundleVersion mismatch: expected $EXPECTED_BUILD, got $BUILD_VERSION" >&2
-            exit 1
-          fi
-
-      - name: Verify release candidate DMG contents
+      - name: Verify mounted keyless candidate and reject stale packages
         run: |
-          DMG="target/release/Flowy-${FLOWY_CI_VERSION}.dmg"
-          if [[ ! -f "$DMG" ]]; then
-            echo "DMG not found: $DMG" >&2
-            exit 1
-          fi
-
-          MOUNT_OUTPUT="$(hdiutil attach "$DMG" -readonly -noverify -noautoopen)"
-          MOUNT_POINT="$(printf '%s\n' "$MOUNT_OUTPUT" | awk '/\/Volumes\// {print substr($0, index($0, "/Volumes/")); exit}')"
-          cleanup() {
-            [[ -n "${MOUNT_POINT:-}" ]] && hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-
-          if [[ -z "$MOUNT_POINT" || ! -d "$MOUNT_POINT" ]]; then
-            echo "Could not mount DMG" >&2
-            printf '%s\n' "$MOUNT_OUTPUT" >&2
-            exit 1
-          fi
-
-          test -d "$MOUNT_POINT/Flowy.app"
-          test -L "$MOUNT_POINT/Applications"
-          test "$(readlink "$MOUNT_POINT/Applications")" = "/Applications"
+          zsh Tests/Package/keyless.sh "$FLOWY_CI_VERSION"
 
       - name: Upload release candidate DMG
         uses: actions/upload-artifact@v4
         with:
           name: Flowy-${{ env.FLOWY_CI_VERSION }}-dmg
           path: target/release/Flowy-${{ env.FLOWY_CI_VERSION }}.dmg
+
+      - name: Exercise disposable Sparkle package and signed feed
+        run: |
+          scripts/install-sparkle.sh
+          zsh Tests/Package/signed.sh "$FLOWY_CI_VERSION"
