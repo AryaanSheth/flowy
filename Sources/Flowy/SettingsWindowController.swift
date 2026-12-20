@@ -6,10 +6,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let window: NSWindow
 
-    init(model: AppModel) {
+    init(model: AppModel, shortcut: RegisteredShortcutState) {
         self.model = model
 
-        let content = SettingsView(model: model)
+        let content = SettingsView(model: model, shortcut: shortcut)
         let hostingView = NSHostingView(rootView: content)
         // Keep the window at its fixed contentRect. Without this, NSHostingView's
         // default sizing options let SwiftUI's content drive the window size, so a
@@ -18,11 +18,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         hostingView.sizingOptions = []
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
-            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "Flowy"
+        window.title = "Flowy Settings"
+        window.contentMinSize = NSSize(width: 440, height: 400)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true

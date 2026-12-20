@@ -58,21 +58,22 @@ private struct Divider: View {
 // MARK: – Main view
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var shortcut: RegisteredShortcutState
 
     @State private var draft: AppConfig
-    @State private var tab: Tab = .record
+    @State private var tab: SettingsPage = .record
     @State private var devices: [AudioInputDevice] = []
     @State private var dictRows: [DictRow]
     @State private var testInput  = ""
     @State private var testOutput = "—"
     @State private var saveMsg    = ""
-    @State private var hoveredTab: Tab?   = nil
     @State private var hoveredHistory: Int? = nil
     @State private var autosaveTask: Task<Void, Never>? = nil
     @StateObject private var ollamaManager = OllamaManager()
 
-    init(model: AppModel) {
+    init(model: AppModel, shortcut: RegisteredShortcutState) {
         self.model = model
+        self.shortcut = shortcut
         _draft    = State(initialValue: model.config)
         _dictRows = State(initialValue: Self.dictRows(from: model.config.dictionary))
     }
@@ -83,17 +84,18 @@ struct SettingsView: View {
 
             VStack(spacing: 0) {
                 header
-                HStack(spacing: 0) {
-                    sidebar
-                    content
-                }
+                SettingsNavigation(selection: $tab)
+                Divider()
+                content
                 footer
             }
         }
         .onAppear {
             refreshDevices()
             model.refreshPermissions()
-            Task { await ollamaManager.checkStatus(endpoint: draft.ollamaEndpoint) }
+        }
+        .task(id: tab) {
+            if tab == .ai { await ollamaManager.checkStatus(endpoint: draft.ollamaEndpoint) }
         }
         .onReceive(NotificationCenter.default.publisher(for: AppDelegate.flushSettings)) { _ in
             autosaveTask?.cancel()
@@ -144,52 +146,6 @@ struct SettingsView: View {
         .overlay(alignment: .bottom) { G.border.frame(height: 1) }
     }
 
-    // MARK: – Sidebar
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Tab.allCases) { t in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { tab = t }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: t.icon)
-                            .font(.system(size: 11))
-                            .foregroundStyle(tab == t ? G.teal : (hoveredTab == t ? G.dim : G.faint))
-                            .frame(width: 14)
-                        Text(t.label)
-                            .font(.system(size: 12, weight: tab == t ? .medium : .regular))
-                            .foregroundStyle(tab == t ? G.text : G.dim)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(
-                        tab == t ? G.fill : (hoveredTab == t ? G.fill.opacity(0.6) : .clear),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
-                    .overlay(alignment: .leading) {
-                        if tab == t {
-                            G.teal.frame(width: 2)
-                                .clipShape(RoundedRectangle(cornerRadius: 1))
-                                .padding(.vertical, 6)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 6)
-                .onHover { isHovered in
-                    withAnimation(.easeInOut(duration: 0.12)) {
-                        hoveredTab = isHovered ? t : nil
-                    }
-                }
-            }
-            Spacer()
-        }
-        .padding(.top, 10)
-        .frame(width: 158)
-        .overlay(alignment: .trailing) { G.border.frame(width: 1) }
-    }
-
     // MARK: – Content
     private var content: some View {
         ScrollView {
@@ -198,12 +154,12 @@ struct SettingsView: View {
                 case .record:     recordTab
                 case .dictionary: dictionaryTab
                 case .history:    historyTab
+                case .capture:    captureTab
                 case .ai:         aiTab
                 case .system:     systemTab
                 }
             }
             .id(tab)
-            .transition(.opacity)
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -247,48 +203,28 @@ struct SettingsView: View {
 
             // Hold-to-record button
             VStack(alignment: .leading, spacing: 6) {
-                HoldRecordButton(
-                    isRecording: model.status == .recording,
-                    onPress: model.startRecording,
-                    onRelease: model.stopRecording
-                )
-                .frame(maxWidth: .infinity, minHeight: 34)
+                HStack {
+                    HoldRecordButton(
+                        isRecording: model.status == .recording,
+                        canStart: canStartRecording,
+                        onPress: model.startRecording,
+                        onRelease: model.stopRecording
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    Button(model.status == .recording ? "Stop Recording" : "Start Recording") {
+                        if model.status == .recording { model.stopRecording() }
+                        else if model.status == .idle { model.startRecording() }
+                    }
+                    .disabled(model.status != .recording && !canStartRecording)
+                }
                 Text(model.config.deliveryDescription(trusted: model.permissions.accessibilityTrusted))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(.bottom, 20)
 
             glassCard {
-                // Hotkey
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hotkey").font(.system(size: 13)).foregroundStyle(G.text)
-                        Text("Click, then press your keys")
-                            .font(.system(size: 10)).foregroundStyle(G.faint)
-                        Button("reset to ⌥Space") { draft.hotkey = "Alt+Space" }
-                            .font(.system(size: 10)).foregroundStyle(G.faint).buttonStyle(.plain)
-                    }
-                    Spacer()
-                    HotkeyRecorderView(hotkey: $draft.hotkey).frame(width: 180, height: 28)
-                        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .padding(.vertical, 10).padding(.horizontal, 14)
-
-                Divider().padding(.horizontal, 14)
-
-                row("Hotkey mode") {
-                    Picker("", selection: $draft.hotkeyMode) {
-                        ForEach(HotkeyMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 180)
-                }
-
-                Text(draft.shortcutInstructions)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.horizontal, 14).padding(.bottom, 10)
+                SettingsShortcutEditor(keys: $draft.hotkey, mode: $draft.hotkeyMode,
+                                       effective: shortcut.effective)
 
                 Divider().padding(.horizontal, 14)
 
@@ -310,7 +246,7 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Language") {
-                    Picker("", selection: recognitionLocaleBinding) {
+                    Picker("Language", selection: recognitionLocaleBinding) {
                         Text("System").tag("")
                         ForEach(Self.supportedSpeechLocales, id: \.identifier) { locale in
                             Text(Self.localeDisplayName(locale)).tag(locale.identifier)
@@ -323,7 +259,7 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Engine") {
-                    Picker("", selection: $draft.recognitionBackend) {
+                    Picker("Engine", selection: $draft.recognitionBackend) {
                         ForEach(RecognitionBackend.allCases) { backend in
                             Text(backend.title).tag(backend)
                         }
@@ -345,74 +281,24 @@ struct SettingsView: View {
                 // Input device
                 row("Microphone") {
                     HStack(spacing: 8) {
-                        Picker("", selection: inputDeviceBinding) {
+                        Picker("Microphone", selection: inputDeviceBinding) {
                             Text("System default").tag("")
                             ForEach(devices) { d in Text(d.name).tag(d.uid) }
                         }
                         .labelsHidden().frame(width: 180)
                         Button { refreshDevices() } label: {
                             Image(systemName: "arrow.clockwise").font(.system(size: 10))
-                        }.buttonStyle(NudgeBtn())
-                    }
-                }
-
-                Divider().padding(.horizontal, 14)
-
-                // Recording limit
-                row("Max duration") {
-                    HStack(spacing: 6) {
-                        Text("\(draft.maxRecordingSecs) s")
-                            .font(.system(size: 12)).foregroundStyle(G.text)
-                            .frame(width: 36, alignment: .trailing)
-                        Stepper("", value: $draft.maxRecordingSecs, in: 5...300, step: 5)
-                            .labelsHidden()
-                    }
-                }
-
-                Divider().padding(.horizontal, 14)
-
-                // Auto-stop
-                row("Auto-stop on silence") {
-                    Toggle("", isOn: $draft.vadEnabled).labelsHidden().tint(G.teal)
-                }
-
-                Divider().padding(.horizontal, 14)
-
-                row("Live text streaming") {
-                    Toggle("", isOn: $draft.liveStreamingEnabled).labelsHidden().tint(G.teal)
-                }
-
-                Text("Insert partial words while recording. Off is safer; on feels faster.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(G.faint)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-
-                Divider().padding(.horizontal, 14)
-
-                row("Sound feedback") {
-                    Toggle("", isOn: $draft.feedbackSoundsEnabled).labelsHidden().tint(G.teal)
-                }
-
-                Divider().padding(.horizontal, 14)
-
-                row("Menu bar active label") {
-                    Toggle("", isOn: $draft.activeMenuBarLabelEnabled).labelsHidden().tint(G.teal)
-                }
-
-                if draft.vadEnabled {
-                    Divider().padding(.horizontal, 14)
-                    row("Silence delay") {
-                        HStack(spacing: 6) {
-                            Text(String(format: "%.1f s", draft.vadSilenceSeconds))
-                                .font(.system(size: 12)).foregroundStyle(G.text)
-                                .frame(width: 36, alignment: .trailing)
-                            Stepper("", value: $draft.vadSilenceSeconds, in: 0.5...5.0, step: 0.1)
-                                .labelsHidden()
-                        }
+                        }.accessibilityLabel("Refresh microphones")
                     }
                 }
             }
+        }
+    }
+
+    private var captureTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            tabTitle("Capture")
+            glassCard { SettingsCaptureOptions(draft: $draft) }
         }
     }
 
@@ -660,7 +546,7 @@ struct SettingsView: View {
                 setupButton
             }
             .padding(.bottom, 12)
-            AccessChecklist(model: model, backend: draft.recognitionBackend)
+            Text(permissionSummary).foregroundStyle(.secondary)
                 .padding(.bottom, 20)
             glassCard {
                 row("Launch at login") {
@@ -717,9 +603,13 @@ struct SettingsView: View {
 
     // MARK: – Shared components
 
+    private var canStartRecording: Bool {
+        model.status == .idle && model.permissions.recordingBlock(for: model.config.recognitionBackend) == nil
+    }
+
     private var permissionSummary: String {
         if !model.permissions.microphoneAuthorized { return "Microphone access needed." }
-        if draft.recognitionBackend == .apple && !model.permissions.speechAuthorized {
+        if model.config.recognitionBackend == .apple && !model.permissions.speechAuthorized {
             return "Apple needs Speech Recognition access."
         }
         return model.permissions.accessibilityTrusted ? "Access granted." : "Accessibility is optional. Clipboard only."
@@ -734,6 +624,7 @@ struct SettingsView: View {
     private func tabTitle(_ s: String) -> some View {
         Text(s)
             .font(.system(size: 15, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
             .foregroundStyle(G.text)
             .padding(.bottom, 14)
     }
@@ -749,10 +640,16 @@ struct SettingsView: View {
     }
 
     private func row<C: View>(_ label: String, @ViewBuilder control: () -> C) -> some View {
-        HStack(spacing: 12) {
-            Text(label).font(.system(size: 13)).foregroundStyle(G.text)
-            Spacer()
-            control()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(label).font(.system(size: 13)).fixedSize()
+                Spacer(minLength: 8)
+                control()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(label).font(.system(size: 13))
+                control()
+            }
         }
         .padding(.vertical, 10).padding(.horizontal, 14)
     }
@@ -1009,32 +906,6 @@ struct SettingsView: View {
         text.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-    }
-}
-
-// MARK: – Tab enum
-private enum Tab: String, CaseIterable, Identifiable {
-    case record, dictionary, history, ai, system
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .record:     "Record"
-        case .dictionary: "Dictionary"
-        case .history:    "History"
-        case .ai:         "AI"
-        case .system:     "System"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .record:     "waveform"
-        case .dictionary: "book"
-        case .history:    "clock.arrow.circlepath"
-        case .ai:         "sparkles"
-        case .system:     "gearshape"
-        }
     }
 }
 

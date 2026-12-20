@@ -8,9 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var settingsController: SettingsWindowController?
     private var overlayController: OverlayWindowController?
     private var hotkeyMonitor: HotkeyMonitor?
-    private var shortcutAvailable: Bool {
-        hotkeyMonitor?.effectiveHotkey == model.config.hotkey && hotkeyMonitor?.mode == model.config.hotkeyMode
-    }
+    private let registeredShortcut = RegisteredShortcutState()
     private var menuShortcutItem: NSMenuItem?
     private var hotkeyUpdatePending = false
     private var menuStatusItem: NSMenuItem?
@@ -43,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.setActivationPolicy(.accessory)
 
         autoUpdater = AutoUpdater()
-        settingsController = SettingsWindowController(model: model)
+        settingsController = SettingsWindowController(model: model, shortcut: registeredShortcut)
         overlayController = OverlayWindowController()
         buildStatusItem()
 
@@ -157,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         onboardingController = OnboardingWindowController(
-            model: model, phase: phase, shortcutAvailable: shortcutAvailable,
+            model: model, phase: phase, shortcut: registeredShortcut,
             onClose: { [weak self] in
                 self?.onboardingController = nil
             }
@@ -255,7 +253,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func installHotkey() {
         guard model.status == .idle else {
             hotkeyUpdatePending = true
-            onboardingController?.setup.shortcutAvailable = shortcutAvailable
             return
         }
         hotkeyUpdatePending = false
@@ -276,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     }
                     return
                 }
+                monitor.keySetup = { [weak self] in self?.onboardingController.flatMap { $0.isKey ? $0.setup : nil } }
+                monitor.onSetupStart = { [weak self] in self?.shortcutPressed(in: $0) }
                 monitor.onStart = { [weak self] in self?.shortcutPressed() }
                 monitor.onStop = { [weak self] in self?.stopRecording() }
                 try monitor.start()
@@ -287,17 +286,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             FlowyLog.error("Hotkey setup failed: \(error.localizedDescription)")
         }
         if let monitor = hotkeyMonitor, let effective = monitor.effectiveHotkey {
+            registeredShortcut.effective = RegisteredShortcut(keys: effective, mode: monitor.mode)
             menuShortcutItem?.title = "Shortcut: \(effective) (\(monitor.mode.title))"
         } else {
+            registeredShortcut.effective = nil
             menuShortcutItem?.title = "Shortcut unavailable — use Start Recording"
         }
-        onboardingController?.setup.shortcutAvailable = shortcutAvailable
     }
 
-    private func shortcutPressed() {
+    private func shortcutPressed(in setup: SetupSession? = nil) {
         if model.status == .idle {
-            if let controller = onboardingController, controller.isKey {
-                controller.setup.start()
+            if let setup {
+                setup.start()
             } else {
                 model.startRecording()
             }

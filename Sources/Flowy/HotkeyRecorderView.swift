@@ -5,177 +5,71 @@ struct HotkeyRecorderView: NSViewRepresentable {
     @Binding var hotkey: String
 
     func makeNSView(context: Context) -> RecorderButton {
-        let view = RecorderButton()
-        view.onHotkey = { hotkey in
-            self.hotkey = hotkey
-        }
-        view.title = hotkey
-        return view
+        let button = RecorderButton(frame: .zero)
+        button.setButtonType(.momentaryPushIn)
+        button.bezelStyle = .rounded
+        button.target = button
+        button.action = #selector(RecorderButton.toggleCapture)
+        return button
     }
 
-    func updateNSView(_ nsView: RecorderButton, context: Context) {
-        // draw() renders the live "Press keys…" label while recording; here we
-        // only keep the stored combo in sync with the binding.
-        if !nsView.isRecording {
-            nsView.title = hotkey
-        }
+    func updateNSView(_ button: RecorderButton, context: Context) {
+        button.combo = hotkey
+        button.onHotkey = { hotkey = $0 }
     }
 }
 
-final class RecorderButton: NSView {
+final class RecorderButton: NSButton {
     var onHotkey: ((String) -> Void)?
-    var isRecording = false {
-        didSet {
-            needsDisplay = true
-            if isRecording {
-                window?.makeFirstResponder(self)
-            }
+    var combo = "" { didSet { updateLabel() } }
+    private(set) var isCapturing = false { didSet { updateLabel() } }
+
+    private func updateLabel() {
+        title = isCapturing ? "Press a shortcut · Esc cancels" : (combo.isEmpty ? "Record Shortcut" : combo)
+        setAccessibilityLabel(isCapturing ? "Press a shortcut. Escape cancels." : "Edit recording shortcut: \(title)")
+        toolTip = isCapturing ? "Use at least one modifier key." : "Activate, then press the new shortcut."
+    }
+
+    @objc func toggleCapture() {
+        if isCapturing {
+            isCapturing = false
+        } else if window?.makeFirstResponder(self) == true {
+            isCapturing = true
         }
     }
-    var title = "" {
-        didSet { needsDisplay = true }
-    }
-    private var isHovered = false {
-        didSet { needsDisplay = true }
-    }
 
-    override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        wantsLayer = true
-    }
-
-    override var intrinsicContentSize: NSSize {
-        // Let SwiftUI's frame dictate the width; only the height is fixed. A rigid
-        // intrinsic width would force the hosting window to grow to fit it.
-        NSSize(width: NSView.noIntrinsicMetric, height: 32)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp],
-            owner: self
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        NSCursor.pointingHand.set()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        NSCursor.arrow.set()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isRecording.toggle()
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        isCapturing = false
+        return true
     }
 
     override func keyDown(with event: NSEvent) {
-        guard isRecording else {
+        guard isCapturing else {
             super.keyDown(with: event)
             return
         }
-
-        guard let combo = HotkeyString.from(event: event) else {
+        guard !event.isARepeat else { return }
+        let modifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+        let flags = event.modifierFlags.intersection(modifiers)
+        if event.keyCode == kVK_Escape && flags.isEmpty {
+            cancelOperation(nil)
+        } else if event.keyCode == kVK_Tab && flags.subtracting(.shift).isEmpty {
+            isCapturing = false
+            if flags.contains(.shift) { window?.selectPreviousKeyView(self) }
+            else { window?.selectNextKeyView(self) }
+        } else if let recorded = HotkeyString.from(event: event) {
+            isCapturing = false
+            combo = recorded
+            onHotkey?(recorded)
+        } else {
             NSSound.beep()
-            return
         }
-
-        isRecording = false
-        title = combo
-        onHotkey?(combo)
     }
 
     override func cancelOperation(_ sender: Any?) {
-        isRecording = false
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let teal = NSColor(red: 0.10, green: 0.80, blue: 0.72, alpha: 1.0)
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
-
-        // Match glass palette: teal tint when recording, brightening on hover.
-        let bgColor: NSColor
-        if isRecording {
-            bgColor = teal.withAlphaComponent(0.18)
-        } else if isHovered {
-            bgColor = NSColor.white.withAlphaComponent(0.10)
-        } else {
-            bgColor = NSColor.white.withAlphaComponent(0.055)
-        }
-        bgColor.setFill()
-        path.fill()
-
-        let strokeColor: NSColor
-        if isRecording {
-            strokeColor = teal.withAlphaComponent(0.50)
-        } else if isHovered {
-            strokeColor = teal.withAlphaComponent(0.35)
-        } else {
-            strokeColor = NSColor.white.withAlphaComponent(0.09)
-        }
-        strokeColor.setStroke()
-        path.lineWidth = 1
-        path.stroke()
-
-        // Idle empty state reads as a call to action; otherwise show the combo.
-        let display: String
-        if isRecording {
-            display = "Press keys…"
-        } else if title.isEmpty {
-            display = "Click, then press keys"
-        } else {
-            display = title
-        }
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        let textColor = isRecording ? teal : NSColor.white
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: textColor,
-            .paragraphStyle: paragraph,
-        ]
-        let textRect = rect.insetBy(dx: 24, dy: 7)
-        display.draw(in: textRect, withAttributes: attrs)
-
-        // Pencil affordance on the right edge signals the field is editable.
-        if !isRecording, let pencil = tintedSymbol(
-            "pencil",
-            color: NSColor.white.withAlphaComponent(isHovered ? 0.55 : 0.30),
-            pointSize: 11
-        ) {
-            let size = pencil.size
-            let origin = NSPoint(x: rect.maxX - size.width - 9, y: rect.midY - size.height / 2)
-            pencil.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
-        }
-    }
-
-    private func tintedSymbol(_ name: String, color: NSColor, pointSize: CGFloat) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) else { return nil }
-        let img = NSImage(size: base.size)
-        img.lockFocus()
-        color.set()
-        let rect = NSRect(origin: .zero, size: base.size)
-        base.draw(in: rect)
-        rect.fill(using: .sourceAtop)
-        img.unlockFocus()
-        return img
+        if isCapturing { isCapturing = false }
+        else { super.cancelOperation(sender) }
     }
 }
 
@@ -185,9 +79,7 @@ enum HotkeyString {
 
         var parts: [String] = []
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // Record the specific modifier pressed — not the CmdOrCtrl alias — so
-        // we register exactly one Carbon hotkey instead of two (one of which
-        // is often already taken by a macOS system shortcut like Ctrl+Shift+Space).
+        // Record a specific modifier, not the CmdOrCtrl alias (two registrations).
         if flags.contains(.command) { parts.append("Cmd") }
         if flags.contains(.control) { parts.append("Ctrl") }
         if flags.contains(.option)  { parts.append("Alt") }
@@ -199,18 +91,11 @@ enum HotkeyString {
     }
 
     private static func keyName(for event: NSEvent) -> String? {
-        let keyCode = Int(event.keyCode)
-        if let named = keyNames[keyCode] {
-            return named
-        }
-
+        if let named = keyNames[Int(event.keyCode)] { return named }
         if let chars = event.charactersIgnoringModifiers, chars.count == 1 {
             let char = chars.uppercased()
-            if char.rangeOfCharacter(from: CharacterSet.alphanumerics) != nil {
-                return char
-            }
+            if char.rangeOfCharacter(from: CharacterSet.alphanumerics) != nil { return char }
         }
-
         return nil
     }
 

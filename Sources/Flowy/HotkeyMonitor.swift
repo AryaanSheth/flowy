@@ -2,6 +2,8 @@ import Carbon
 import Foundation
 
 final class HotkeyMonitor {
+    var keySetup: () -> SetupSession? = { nil }
+    var onSetupStart: ((SetupSession) -> Void)?
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
 
@@ -22,6 +24,10 @@ final class HotkeyMonitor {
     private var tapLatched = false
     private var pressStartedAt: TimeInterval?
     private var gestureGeneration = 0
+    private struct PendingStart {
+        let setup: SetupSession?
+    }
+    private var pendingStart: PendingStart?
 
     private static var nextID: UInt32 = 1
     private let tapLatchThreshold: TimeInterval = 0.35
@@ -135,7 +141,12 @@ final class HotkeyMonitor {
     func resetRecordingGesture() {
         // Carbon may first deliver a previous gesture after this reset.
         lastEventTime = max(lastEventTime, GetCurrentEventTime())
+        invalidateGesture()
+    }
+
+    private func invalidateGesture() {
         gestureGeneration &+= 1
+        pendingStart = nil
         tapLatched = false
         pressStartedAt = nil
     }
@@ -186,16 +197,35 @@ final class HotkeyMonitor {
 
     private func enqueue(start: Bool) {
         let generation = gestureGeneration
+        let origin = start ? keySetup() : nil
+        if start { pendingStart = PendingStart(setup: origin) }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.gestureGeneration == generation else { return }
+            if start {
+                self.pendingStart = nil
+                guard origin === self.keySetup() else {
+                    self.resetRecordingGesture()
+                    return
+                }
+            }
             self.startingFromKey = start
             defer { self.startingFromKey = false }
-            if start { self.onStart?() } else { self.onStop?() }
+            if !start {
+                self.onStop?()
+            } else if let origin {
+                self.onSetupStart?(origin)
+            } else {
+                self.onStart?()
+            }
         }
     }
 
     func handlePressed(at time: TimeInterval = GetCurrentEventTime(), id: UInt32 = 0) {
-        guard time > lastEventTime, held?.generation != gestureGeneration else { return }
+        guard time > lastEventTime else { return }
+        // A fresh press can arrive before the stale start drains. Drop its latch
+        // without advancing the terminal clock past the incoming Carbon event.
+        if let pendingStart, pendingStart.setup !== keySetup() { invalidateGesture() }
+        guard held?.generation != gestureGeneration else { return }
         lastEventTime = time
         held = (id, gestureGeneration)
         guard !processing else { return }
@@ -222,6 +252,7 @@ final class HotkeyMonitor {
         guard time >= lastEventTime, held?.id == id else { return }
         lastEventTime = time
         held = nil
+        if let pendingStart, pendingStart.setup !== keySetup() { invalidateGesture() }
 
         guard mode == .hold, let started = pressStartedAt else { return }
 
