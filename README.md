@@ -1,17 +1,17 @@
 # Flowy
 
-Minimal local speech-to-text for **macOS**.  
-Hold a global hotkey → speak → words appear at the cursor as you talk.  
-Fully offline. No telemetry. No account. No subscription.
+On-device dictation for **macOS**.
+Hold a global hotkey and speak. By default, Flowy copies the final text when you release the hotkey. With Accessibility access, it can also type into the focused field. Apple speech recognition is the default; optional Whisper is available as a model download.
+No account or subscription.
 
 ---
 
 ## Install
 
-1. [Download the latest `.dmg`](https://github.com/AryaanSheth/flowy/releases/latest)
+1. [Download the latest `.dmg`](https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg) and open it. The app is [not notarized](#gatekeeper).
 2. Drag **Flowy.app** into your Applications folder
-3. **Right-click → Open** on first launch (Gatekeeper bypass for unsigned apps — one-time only)
-4. Follow the setup wizard to grant Microphone, Speech Recognition, and Accessibility permissions
+3. If macOS blocks the first launch because it cannot verify the developer, Control-click **Flowy.app** → **Open** → **Open**. If needed, choose **Open Anyway** for Flowy in System Settings → Privacy & Security.
+4. Allow Microphone access to dictate. Apple recognition may request Speech Recognition access. Accessibility is optional and enables direct typing into other apps. Without it, paste from the clipboard.
 
 **Default hotkey:** `⌥ Space` (Alt+Space). Configurable in Settings.
 
@@ -23,8 +23,9 @@ Fully offline. No telemetry. No account. No subscription.
 
 | Feature | Detail |
 |---|---|
-| **Local only** | Uses macOS on-device Speech Recognition — no API keys, no cloud |
-| **Push-to-talk** | Hold a global hotkey while speaking; final text inserts on release, with optional live streaming |
+| **On-device by default** | Apple speech recognition runs on-device where supported. Availability depends on the selected language and macOS. |
+| **Optional Whisper** | Download its model on first use for an alternative local recognition engine; this uses additional storage. |
+| **Push-to-talk** | Hold the hotkey while speaking and release for the final text. Live streaming is optional and requires Accessibility access. |
 | **Voice punctuation** | Say "period", "comma", "new line", "new paragraph", and related commands to insert punctuation and line breaks |
 | **Guided onboarding** | First-launch wizard walks through all required permissions |
 | **Autosave settings** | Changes save automatically — no Save button |
@@ -37,21 +38,21 @@ Fully offline. No telemetry. No account. No subscription.
 
 ## Gatekeeper
 
-Flowy is not yet signed with an Apple Developer certificate, so macOS blocks the first open.
+The current Flowy download is not notarized, so macOS may block the first open or say it cannot check the app for malicious software.
 
-**Fix (one-time):** Right-click `Flowy.app` → **Open** → **Open**
+**Fix (one-time):** Control-click `Flowy.app` → **Open** → **Open**
 
-Alternatively: System Settings → Privacy & Security → scroll to Security → **Open Anyway**.
+If macOS still blocks it, open System Settings → Privacy & Security and choose **Open Anyway** for Flowy.
 
 ---
 
 ## Permissions
 
-The setup wizard guides you through each permission on first launch:
+Allow only the permissions needed for the recognition and output method you choose:
 
-1. **Speech Recognition** — required for transcription
-2. **Microphone** — required for recording
-3. **Accessibility** — required for keystroke injection into other apps (falls back to clipboard if not granted)
+1. **Microphone** — required to record dictation
+2. **Speech Recognition** — may be requested when using Apple's recognition engine
+3. **Accessibility** — optional; enables direct typing into other apps. Without it, Flowy copies the transcription to the clipboard for you to paste.
 
 ---
 

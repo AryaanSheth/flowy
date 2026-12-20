@@ -4,18 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Flowy — Your voice. Your machine.</title>
-  <meta name="description" content="Hold a hotkey. Speak. Your words appear live — and never leave your machine. Local speech-to-text for macOS. Free, always.">
+  <meta name="description" content="Free dictation for macOS. Paste from the clipboard or let Flowy type into your app with Accessibility access. No account or subscription.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tryflowy.co/">
   <meta property="og:title" content="Flowy — Your voice. Your machine.">
-  <meta property="og:description" content="Hold a hotkey. Speak. Your words appear live — and never leave your machine. Local speech-to-text for macOS. Free, always.">
+  <meta property="og:description" content="Free dictation for macOS. Paste from the clipboard or let Flowy type into your app with Accessibility access. No account or subscription.">
   <meta property="og:image" content="https://tryflowy.co/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Flowy — free local dictation for macOS">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Flowy — Your voice. Your machine.">
-  <meta name="twitter:description" content="Hold a hotkey. Speak. Your words appear live — and never leave your machine. Local speech-to-text for macOS. Free, always.">
+  <meta name="twitter:description" content="Free dictation for macOS. Paste from the clipboard or let Flowy type into your app with Accessibility access. No account or subscription.">
   <meta name="twitter:image" content="https://tryflowy.co/og-image.png">
   <meta name="twitter:image:alt" content="Flowy — free local dictation for macOS">
 
@@ -28,7 +28,10 @@
     /* ── Reset ───────────────────────────────────────── */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { overflow-x: clip; }
-    html { scroll-behavior: smooth; }
+    html { scroll-padding-top: var(--space-20); }
+    @media (prefers-reduced-motion: no-preference) {
+      html { scroll-behavior: smooth; }
+    }
 
     body {
       background-color: var(--color-paper);
@@ -61,26 +64,6 @@
     .container { max-width: 1080px; margin: 0 auto; padding: 0 var(--space-6); }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 
-    /* ── Reveal animations ──────────────────────────── */
-    .fade-up {
-      opacity: 0;
-      transform: translateY(24px);
-      transition: opacity var(--dur-reveal) var(--ease-out),
-                  transform var(--dur-reveal) var(--ease-out);
-    }
-    .fade-up.visible { opacity: 1; transform: none; }
-
-    .d1 { transition-delay: 0.07s; }
-    .d2 { transition-delay: 0.14s; }
-    .d3 { transition-delay: 0.21s; }
-    .d4 { transition-delay: 0.28s; }
-    .d5 { transition-delay: 0.35s; }
-
-    @media (prefers-reduced-motion: reduce) {
-      .fade-up { opacity: 1; transform: none; transition: opacity 150ms linear; }
-    }
-
-
     /* ══════════════════════════════════════════════════
        NAV
     ══════════════════════════════════════════════════ */
@@ -88,6 +71,7 @@
       position: fixed;
       top: 0; left: 0; right: 0;
       z-index: 200;
+      background: var(--color-paper);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -118,6 +102,7 @@
     }
     .nav-link:hover { color: var(--color-ink); }
     .nav-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; border-radius: 2px; }
+    a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; border-radius: 2px; }
 
     .nav-cta {
       font-size: var(--text-sm);
@@ -163,8 +148,7 @@
       font-size: var(--text-display);
       font-weight: 900;
       line-height: 0.92;
-      letter-spacing: -0.055em;
-      text-transform: uppercase;
+      letter-spacing: -0.025em;
       color: var(--color-ink);
       overflow-wrap: anywhere;
       min-width: 0;
@@ -217,11 +201,11 @@
     .hero-btn:active { transform: translateY(0); }
     .hero-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; }
 
-    .hero-version {
-      font-family: var(--font-mono);
-      font-size: var(--text-xs);
-      color: var(--color-ink-3);
-      letter-spacing: 0.06em;
+    .hero-install {
+      font-size: var(--text-sm);
+      color: var(--color-ink-2);
+      text-decoration: underline;
+      text-underline-offset: 3px;
     }
 
     .hero-reqs {
@@ -315,6 +299,7 @@
     .steps-title { font-family: var(--font-display); font-size: var(--text-display-s); font-weight: 900; letter-spacing: -0.04em; line-height: 1.04; color: var(--color-ink); overflow-wrap: anywhere; min-width: 0; }
 
     .steps-grid {
+      list-style: none;
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 1px;
@@ -332,7 +317,7 @@
       font-weight: 900;
       line-height: 0.9;
       letter-spacing: -0.05em;
-      color: var(--color-rule-2);
+      color: var(--color-ink-3);
       margin-bottom: var(--space-8);
     }
 
@@ -359,7 +344,7 @@
       background: oklch(68% 0.113 193 / 0.07);
       border: 1px solid oklch(68% 0.113 193 / 0.18);
       border-radius: var(--radius-md);
-      font-size: var(--text-xs);
+      font-size: var(--text-sm);
       color: var(--color-ink-2);
       line-height: 1.55;
     }
@@ -451,13 +436,14 @@
 
     .cta-secondary {
       font-size: var(--text-sm);
-      color: oklch(16% 0.025 220 / 0.55);
+      color: var(--color-cta-ink);
       text-decoration: underline;
       text-decoration-color: oklch(16% 0.025 220 / 0.25);
       text-underline-offset: 3px;
       transition: color var(--dur-base) var(--ease-out);
     }
     .cta-secondary:hover { color: oklch(16% 0.025 220 / 0.8); }
+    .cta-secondary:focus-visible { outline-color: var(--color-cta-ink); }
 
     .cta-note { display: block; font-size: var(--text-xs); font-family: var(--font-mono); color: oklch(16% 0.025 220 / 0.42); letter-spacing: 0.06em; }
 
@@ -493,27 +479,30 @@
 
     @media (max-width: 640px) {
       .nav { padding: var(--space-4) var(--space-6); }
-      .nav-link:not(.nav-cta) { display: none; }
+      .nav-end { gap: var(--space-4); }
+      .nav-link:not([href="#install"]) { display: none; }
+      .nav a { display: flex; align-items: center; min-height: 44px; }
       .hero-inner { padding: 0 var(--space-6) 0; }
       .hero-head { letter-spacing: -0.04em; }
+      .hero { min-height: auto; padding-top: 7rem; }
       .hero-btn { width: 100%; justify-content: center; }
       .cta-btn { width: 100%; padding: var(--space-5) var(--space-6); }
       .foot-inner { flex-direction: column; align-items: flex-start; }
     }
 
     @media (max-width: 414px) {
-      .hero-head { font-size: clamp(4rem, 25vw, 5rem); letter-spacing: -0.035em; }
+      .hero-head { letter-spacing: -0.035em; }
       .assertions-grid, .steps-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 
-<body>
+<body id="top">
 
 <!-- ══ NAV ════════════════════════════════════════════ -->
 <header role="banner">
   <nav class="nav" aria-label="Main navigation">
-    <a href="#" class="wordmark" aria-label="Flowy home">
+      <a href="#top" class="wordmark" aria-label="Flowy home">
       <span class="wordmark-wave" aria-hidden="true">
         <svg viewBox="0 0 20 12" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M0,6 C2.5,2 5,10 7.5,6 C10,2 12.5,10 15,6 C17.5,2 18.5,8 20,6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -534,28 +523,25 @@
 <!-- ══ HERO ═══════════════════════════════════════════ -->
 <section class="hero" aria-labelledby="hero-heading">
   <div class="hero-inner">
-    <span class="hero-eyebrow fade-up">macOS · local · open source</span>
+    <span class="hero-eyebrow">Flowy · on-device · open source</span>
 
-    <h1 id="hero-heading" class="hero-head fade-up d1">
-      FLOWY
-    </h1>
+    <h1 id="hero-heading" class="hero-head">Free dictation <br>for Mac.</h1>
 
-    <p class="hero-sub fade-up d2">
-      Hold a hotkey. Speak.<br>
-      Your words appear — in any window, on your machine.
+    <p class="hero-sub">
+      Hold ⌥ Space and speak. Release to get your text. Paste from the clipboard or give Flowy Accessibility access to type into your app.
     </p>
 
-    <div class="hero-actions fade-up d3">
+    <div class="hero-actions">
       <a href="https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg"
          class="hero-btn"
-         aria-label="Download Flowy 1.2.1 — macOS disk image">
+         aria-label="Download the latest Flowy macOS disk image">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3v13M5 16l7 7 7-7"/></svg>
         Download .dmg
       </a>
-      <span class="hero-version">v1.2.1 — free forever</span>
+      <a class="hero-install" href="#install">Not notarized · First-open instructions →</a>
     </div>
 
-    <p class="hero-reqs fade-up d4">macOS 13 Ventura or later · Apple Silicon</p>
+    <p class="hero-reqs">macOS 13 Ventura or later · Apple Silicon · Optional Whisper model download</p>
   </div>
 
   <div class="wave-stage" aria-hidden="true">
@@ -579,17 +565,17 @@
 <!-- ══ ASSERTIONS ════════════════════════════════════ -->
 <section class="assertions" aria-label="Core claims">
   <div class="assertions-grid">
-    <div class="assertion fade-up">
+    <div class="assertion">
       <span class="assertion-label">privacy</span>
-      <p class="assertion-text">No cloud.<br>Not ever.</p>
-      <p class="assertion-sub">Every byte of audio stays on your machine. No API key, no account, no subscription.</p>
+      <p class="assertion-text">On-device<br>by default.</p>
+      <p class="assertion-sub">Apple speech recognition runs on-device where supported. Whisper is an optional model download. No account or subscription.</p>
     </div>
-    <div class="assertion fade-up d1">
+    <div class="assertion">
       <span class="assertion-label">engine</span>
-      <p class="assertion-text">Apple Neural.<br>Built in.</p>
-      <p class="assertion-sub">Powered by macOS SFSpeechRecognizer. No model downloads, instant start, optimised for Apple Silicon.</p>
+      <p class="assertion-text">Choose your<br>engine.</p>
+      <p class="assertion-sub">Apple recognition is ready without a Flowy model download. Optional Whisper downloads its model on first use and uses more storage.</p>
     </div>
-    <div class="assertion fade-up d2">
+    <div class="assertion">
       <span class="assertion-label">cost</span>
       <p class="assertion-text">Free.<br>Always.</p>
       <p class="assertion-sub">MIT license, open source. No tier that removes features. No catch.</p>
@@ -601,52 +587,50 @@
 <!-- ══ FEATURES ══════════════════════════════════════ -->
 <section class="features" id="what-it-does" aria-labelledby="feat-heading">
   <div class="container">
-    <header class="feat-header fade-up">
+    <header class="feat-header">
       <span class="feat-eyebrow">capabilities</span>
       <h2 id="feat-heading" class="feat-title">What it does</h2>
     </header>
 
     <ul class="feat-list" role="list">
-      <li class="feat-item fade-up">
+      <li class="feat-item">
         <span class="feat-name">Push-to-talk</span>
         <span class="feat-desc">
           Hold any global hotkey, speak from any app — email, code editor, browser, terminal.
-          Final text inserts when you release, with optional live streaming for partial words while recording.
+          By default, Flowy copies the final text when you release the hotkey. With Accessibility access, it can also type into the focused field or stream words as you speak.
           <span class="feat-tag">stable in 1.0</span>
         </span>
       </li>
-      <li class="feat-item fade-up d1">
+      <li class="feat-item">
         <span class="feat-name">Voice punctuation</span>
         <span class="feat-desc">
           Say period, comma, new line, or new paragraph and Flowy inserts the matching punctuation or line break.
         </span>
       </li>
-      <li class="feat-item fade-up d2">
+      <li class="feat-item">
         <span class="feat-name">Native recognition</span>
         <span class="feat-desc">
-          Apple SFSpeechRecognizer — built into macOS. No warm-up time, no model files.
-          <span class="feat-tag">on-device only</span>
+          Apple SFSpeechRecognizer is the default and needs no Flowy model download. On-device availability varies by language and macOS.
+          <span class="feat-tag">on-device by default</span>
         </span>
       </li>
-      <li class="feat-item fade-up d3">
+      <li class="feat-item">
         <span class="feat-name">Guided setup</span>
         <span class="feat-desc">
-          First-launch wizard walks you through microphone, speech, and accessibility permissions step by step.
-          Done in under a minute.
+          Microphone is needed to dictate. Speech permission applies to Apple recognition; Accessibility is optional for typing into other apps.
         </span>
       </li>
-      <li class="feat-item fade-up d4">
+      <li class="feat-item">
         <span class="feat-name">Custom dictionary</span>
         <span class="feat-desc">
           Word substitutions applied after every transcription. Teach Flowy your names, abbreviations, and jargon.
           Test them live in the settings panel.
         </span>
       </li>
-      <li class="feat-item fade-up d5">
-        <span class="feat-name">Lightweight</span>
+      <li class="feat-item">
+        <span class="feat-name">Menu bar</span>
         <span class="feat-desc">
-          Under 2 MB. Zero CPU when idle. Sits silently in your menu bar until you need it.
-          Starts at login.
+          Flowy lives in your menu bar. You can set it to launch at login.
         </span>
       </li>
     </ul>
@@ -657,40 +641,40 @@
 <!-- ══ INSTALL STEPS ══════════════════════════════════ -->
 <section class="steps" id="install" aria-labelledby="steps-heading">
   <div class="container">
-    <header class="steps-header fade-up">
+    <header class="steps-header">
       <span class="steps-eyebrow">getting started</span>
       <h2 id="steps-heading" class="steps-title">Up in four steps</h2>
     </header>
 
-    <ol class="steps-grid fade-up d1" role="list">
+    <ol class="steps-grid" role="list">
 
       <li class="step">
         <div class="step-num" aria-hidden="true">01</div>
         <h3>Download</h3>
-        <p>Click the download button. A <code style="font-family:var(--font-mono);font-size:0.85em;color:var(--color-accent)">.dmg</code> disk image opens. Drag Flowy into your Applications folder.</p>
+        <p>Open the downloaded <code>.dmg</code> disk image. Drag Flowy into your Applications folder.</p>
       </li>
 
       <li class="step">
         <div class="step-num" aria-hidden="true">02</div>
         <h3>Open it</h3>
-        <p>Flowy isn't signed with an Apple Developer certificate yet, so macOS will block a regular double-click.</p>
+        <p>If macOS says Flowy cannot be opened because Apple cannot check it for malicious software, use the one-time approval below.</p>
         <div class="step-callout">
-          <strong>Right-click Flowy → Open → Open</strong><br>
-          You only need to do this once. Every launch after that is normal.
+          <strong>Control-click Flowy.app → Open → Open</strong><br>
+          If blocked, open System Settings → Privacy &amp; Security and choose <strong>Open Anyway</strong> for Flowy.
         </div>
       </li>
 
       <li class="step">
         <div class="step-num" aria-hidden="true">03</div>
         <h3>Grant permissions</h3>
-        <p>The setup wizard walks you through three permissions: Microphone, Speech Recognition, and Accessibility. Each takes one click.</p>
-        <span class="step-badge">guided by Flowy</span>
+        <p>Allow Microphone to dictate. Apple recognition may request Speech Recognition access. Accessibility is optional and enables direct typing. Without it, paste from the clipboard.</p>
+        <span class="step-badge">grant only what you use</span>
       </li>
 
       <li class="step">
         <div class="step-num" aria-hidden="true">04</div>
         <h3>Speak anywhere</h3>
-        <p>Focus any text field. Hold your hotkey. Speak. Words appear as you talk.</p>
+        <p>Click in a text field. Hold your hotkey, speak, then release for the final text. Live streaming is optional.</p>
         <span class="step-badge">⌥ Space</span>
       </li>
 
@@ -713,23 +697,23 @@
   </div>
 
   <div class="container cta-inner">
-    <span class="cta-eyebrow fade-up" aria-hidden="true">get it</span>
+    <span class="cta-eyebrow" aria-hidden="true">get it</span>
 
-    <h2 id="cta-heading" class="cta-head fade-up d1">
+    <h2 id="cta-heading" class="cta-head">
       Get Flowy.<br>Free. Always.
     </h2>
 
-    <p class="cta-sub fade-up d2">macOS 13 Ventura or later · Apple Silicon</p>
+    <p class="cta-sub">macOS 13 Ventura or later · Apple Silicon</p>
 
-    <div class="cta-version fade-up d2">
+    <div class="cta-version">
       <span class="cta-version-dot" aria-hidden="true"></span>
-      v1.2.1 — latest release
+      Latest release
     </div>
 
-    <div class="cta-actions fade-up d3">
+    <div class="cta-actions">
       <a href="https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg"
          class="cta-btn"
-         aria-label="Download Flowy 1.2.1 — macOS disk image">
+         aria-label="Download the latest Flowy macOS disk image">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3v13M5 16l7 7 7-7"/></svg>
         Download .dmg
       </a>
@@ -737,9 +721,10 @@
          class="cta-secondary">
         View release notes ↗
       </a>
+      <a href="#install" class="cta-secondary">Not notarized · First-open instructions →</a>
     </div>
 
-    <span class="cta-note fade-up d4">
+    <span class="cta-note">
       MIT License · open source · no telemetry · no subscription
     </span>
   </div>
@@ -757,25 +742,10 @@
       <li><a href="https://github.com/AryaanSheth/flowy" target="_blank" rel="noopener">github</a></li>
       <li><a href="https://github.com/AryaanSheth/flowy/releases" target="_blank" rel="noopener">releases</a></li>
       <li><a href="https://github.com/AryaanSheth/flowy/issues" target="_blank" rel="noopener">issues</a></li>
-      <li><a href="https://github.com/AryaanSheth/flowy/blob/main/LICENSE" target="_blank" rel="noopener">license</a></li>
     </ul>
   </div>
 </footer>
 
-
-<script>
-  const io = new IntersectionObserver(entries => {
-    entries.forEach(e => {
-      if (e.isIntersecting) { e.target.classList.add('visible'); io.unobserve(e.target); }
-    });
-  }, { threshold: 0.05, rootMargin: '0px 0px -24px 0px' });
-
-  document.querySelectorAll('.fade-up').forEach(el => io.observe(el));
-
-  window.addEventListener('load', () => {
-    document.querySelectorAll('.hero .fade-up').forEach(el => el.classList.add('visible'));
-  });
-</script>
 
 </body>
 </html>

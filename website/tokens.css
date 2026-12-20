@@ -14,7 +14,7 @@
   /* ── Ink ────────────────────────────────────────────── */
   --color-ink:   oklch(93% 0.007 220);
   --color-ink-2: oklch(64% 0.012 220);
-  --color-ink-3: oklch(38% 0.012 220);
+  --color-ink-3: oklch(61% 0.012 220);
 
   /* ── Accent — brand teal #1AAFAD (~3% usage target) ─── */
   --color-accent:   oklch(68% 0.113 193);
@@ -42,13 +42,14 @@
   --text-3xl:       3.0518rem;
   --text-4xl:       3.8147rem;
   --text-display-s: clamp(2.4rem, 5vw + 1rem, 4.2rem);
-  --text-display:   clamp(5rem, 22vw, 16rem);
+  --text-display:   clamp(2rem, 12vw, 8rem);
 
   /* ── Spacing (4pt scale) ────────────────────────────── */
   --space-1:   0.25rem;
   --space-2:   0.5rem;
   --space-3:   0.75rem;
   --space-4:   1rem;
+  --space-5:   1.25rem;
   --space-6:   1.5rem;
   --space-8:   2rem;
   --space-10:  2.5rem;
@@ -68,7 +69,6 @@
   --dur-fast:    120ms;
   --dur-base:    200ms;
   --dur-slow:    360ms;
-  --dur-reveal:  560ms;
   --ease-out:    cubic-bezier(0.2, 0, 0, 1);
   --ease-in:     cubic-bezier(0.4, 0, 1, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
