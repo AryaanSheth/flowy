@@ -1,32 +1,21 @@
 import AppKit
-import AVFoundation
 import Speech
 import SwiftUI
 
-// MARK: – Glass blur background
-private struct VisualEffect: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blending: NSVisualEffectView.BlendingMode
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = blending
-        v.state = .active
-        return v
-    }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
-}
-
 // MARK: – Design tokens (glass palette)
 private enum G {
-    static let text    = Color.white
-    static let dim     = Color.white.opacity(0.48)
-    static let faint   = Color.white.opacity(0.22)
-    static let border  = Color.white.opacity(0.09)
-    static let fill    = Color.white.opacity(0.055)
-    static let teal    = Color(red: 0.10, green: 0.80, blue: 0.72)
-    static let danger  = Color(red: 1.00, green: 0.38, blue: 0.35)
-    static let warn    = Color(red: 0.96, green: 0.77, blue: 0.28)
+    static let text    = Color.primary
+    static let dim     = Color.secondary
+    static let faint   = Color.secondary
+    static let border  = Color(nsColor: .separatorColor)
+    static let fill    = Color.primary.opacity(0.055)
+    static let teal    = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.10, green: 0.80, blue: 0.72, alpha: 1)
+            : NSColor(red: 0, green: 0.40, blue: 0.37, alpha: 1)
+    })
+    static let danger  = Color(nsColor: .systemRed)
+    static let warn    = Color(nsColor: .systemOrange)
 }
 
 // MARK: – Button styles
@@ -82,8 +71,6 @@ struct SettingsView: View {
     @State private var autosaveTask: Task<Void, Never>? = nil
     @StateObject private var ollamaManager = OllamaManager()
 
-    private let permissionTimer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
-
     init(model: AppModel) {
         self.model = model
         _draft    = State(initialValue: model.config)
@@ -92,10 +79,7 @@ struct SettingsView: View {
 
     var body: some View {
         ZStack {
-            VisualEffect(material: .hudWindow, blending: .behindWindow)
-                .ignoresSafeArea()
-            Color(red: 0.08, green: 0.09, blue: 0.10).opacity(0.82)
-                .ignoresSafeArea()
+            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
 
             VStack(spacing: 0) {
                 header
@@ -106,13 +90,15 @@ struct SettingsView: View {
                 footer
             }
         }
-        .environment(\.colorScheme, .dark)
         .onAppear {
             refreshDevices()
             model.refreshPermissions()
             Task { await ollamaManager.checkStatus(endpoint: draft.ollamaEndpoint) }
         }
-        .onReceive(permissionTimer) { _ in model.refreshPermissions() }
+        .onReceive(NotificationCenter.default.publisher(for: AppDelegate.flushSettings)) { _ in
+            autosaveTask?.cancel()
+            if draft != model.config || collectedDict() != model.config.dictionary { saveDraft() }
+        }
         .onChange(of: draft)    { _ in scheduleAutosave() }
         .onChange(of: dictRows) { _ in scheduleAutosave() }
     }
@@ -131,7 +117,7 @@ struct SettingsView: View {
                 p.addCurve(to: .init(x: w, y: h * 0.5),
                            control1: .init(x: w * 0.65, y: h * 0.1),
                            control2: .init(x: w * 0.85, y: h * 0.9))
-                ctx.stroke(p, with: .color(.white),
+                ctx.stroke(p, with: .color(G.teal),
                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             }
             .frame(width: 20, height: 11)
@@ -150,7 +136,8 @@ struct SettingsView: View {
                     .foregroundStyle(G.dim)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.leading, 82)
+        .padding(.trailing, 18)
         .padding(.top, 14)
         .padding(.bottom, 10)
         .background(G.fill)
@@ -226,7 +213,7 @@ struct SettingsView: View {
     // MARK: – Footer
     private var footer: some View {
         HStack(spacing: 6) {
-            if let error = model.lastError ?? (saveMsg.isEmpty ? nil : saveMsg) {
+            if let error = saveMsg.isEmpty ? model.lastError : saveMsg {
                 Image(systemName: "exclamationmark.circle")
                     .font(.system(size: 10))
                     .foregroundStyle(G.danger)
@@ -247,7 +234,14 @@ struct SettingsView: View {
     private var recordTab: some View {
         VStack(alignment: .leading, spacing: 0) {
             tabTitle("Record")
-            permBanners
+            HStack {
+                Text(permissionSummary)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                setupButton
+            }
+            .padding(.bottom, 14)
             statsSummary
                 .padding(.bottom, 16)
 
@@ -259,9 +253,8 @@ struct SettingsView: View {
                     onRelease: model.stopRecording
                 )
                 .frame(maxWidth: .infinity, minHeight: 34)
-                Text(draft.liveStreamingEnabled ? "Hold to record · text appears live" : "Hold to record · final text appears on release")
-                    .font(.system(size: 11))
-                    .foregroundStyle(G.faint)
+                Text(model.config.deliveryDescription(trusted: model.permissions.accessibilityTrusted))
+                    .font(.callout).foregroundStyle(.secondary)
             }
             .padding(.bottom, 20)
 
@@ -277,6 +270,7 @@ struct SettingsView: View {
                     }
                     Spacer()
                     HotkeyRecorderView(hotkey: $draft.hotkey).frame(width: 180, height: 28)
+                        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .padding(.vertical, 10).padding(.horizontal, 14)
 
@@ -291,6 +285,27 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 180)
                 }
+
+                Text(draft.shortcutInstructions)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+
+                Divider().padding(.horizontal, 14)
+
+                row("Delivery") {
+                    Picker("Delivery", selection: outputModeBinding) {
+                        ForEach(OutputMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+                Text(model.config.outputMode != .clipboard && !model.permissions.accessibilityTrusted
+                     ? "Using clipboard only until Accessibility is enabled."
+                     : model.config.outputMode.subtitle)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
 
                 Divider().padding(.horizontal, 14)
 
@@ -318,7 +333,7 @@ struct SettingsView: View {
                 }
 
                 if draft.recognitionBackend == .whisper {
-                    Text("Local Whisper (base model, ~150 MB) downloads on first use. More accurate, but no live streaming, live WPM, or auto-stop on silence.")
+                    Text("Whisper downloads the selected model on first use. No Speech permission, live streaming, live WPM or auto-stop on silence.")
                         .font(.system(size: 10))
                         .foregroundStyle(G.faint)
                         .padding(.horizontal, 14)
@@ -639,6 +654,14 @@ struct SettingsView: View {
     private var systemTab: some View {
         VStack(alignment: .leading, spacing: 0) {
             tabTitle("System")
+            HStack {
+                Text("Permissions").font(.headline)
+                Spacer()
+                setupButton
+            }
+            .padding(.bottom, 12)
+            AccessChecklist(model: model, backend: draft.recognitionBackend)
+                .padding(.bottom, 20)
             glassCard {
                 row("Launch at login") {
                     Toggle("", isOn: $draft.autostart).labelsHidden().tint(G.teal)
@@ -673,24 +696,6 @@ struct SettingsView: View {
                 .padding(.vertical, 10).padding(.horizontal, 14)
 
                 Divider().padding(.horizontal, 14)
-                permRow("Speech Recognition", ok: model.permissions.speechAuthorized)
-                Divider().padding(.horizontal, 14)
-                permRow("Microphone",         ok: model.permissions.microphoneAuthorized)
-                Divider().padding(.horizontal, 14)
-                permRow("Accessibility",       ok: model.permissions.accessibilityTrusted)
-                Divider().padding(.horizontal, 14)
-
-                Button {
-                    TextOutput.requestAccessibilityAccess()
-                    TextOutput.openAccessibilitySettings()
-                } label: {
-                    Label("Open Accessibility Settings", systemImage: "lock.open")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(NudgeBtn())
-                .padding(.horizontal, 14).padding(.vertical, 10)
-
-                Divider().padding(.horizontal, 14)
 
                 HStack(spacing: 8) {
                     Text(model.configPath)
@@ -712,20 +717,17 @@ struct SettingsView: View {
 
     // MARK: – Shared components
 
-    @ViewBuilder
-    private var permBanners: some View {
-        if !model.permissions.accessibilityTrusted {
-            banner("Accessibility required — remove and re-add Flowy if already listed.",
-                   action: { TextOutput.requestAccessibilityAccess(); TextOutput.openAccessibilitySettings() },
-                   label: "Fix")
+    private var permissionSummary: String {
+        if !model.permissions.microphoneAuthorized { return "Microphone access needed." }
+        if draft.recognitionBackend == .apple && !model.permissions.speechAuthorized {
+            return "Apple needs Speech Recognition access."
         }
-        if !model.permissions.speechAuthorized {
-            banner("Speech Recognition not authorized.",
-                   action: model.requestInitialPermissions, label: "Request")
-        }
-        if !model.permissions.microphoneAuthorized {
-            banner("Microphone access required.",
-                   action: model.requestInitialPermissions, label: "Request")
+        return model.permissions.accessibilityTrusted ? "Access granted." : "Accessibility is optional. Clipboard only."
+    }
+
+    private var setupButton: some View {
+        Button("Permissions & Setup…") {
+            (NSApp.delegate as? AppDelegate)?.resumeSetup()
         }
     }
 
@@ -872,31 +874,6 @@ struct SettingsView: View {
         return "starting"
     }
 
-    private func permRow(_ title: String, ok: Bool) -> some View {
-        HStack {
-            Circle().fill(ok ? G.teal : G.danger.opacity(0.8)).frame(width: 5, height: 5)
-            Text(title).font(.system(size: 13)).foregroundStyle(G.text)
-            Spacer()
-            Text(ok ? "granted" : "missing")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(ok ? G.teal.opacity(0.8) : G.danger.opacity(0.8))
-        }
-        .padding(.vertical, 10).padding(.horizontal, 14)
-    }
-
-    private func banner(_ msg: String, action: @escaping () -> Void, label: String) -> some View {
-        HStack(spacing: 10) {
-            Circle().fill(G.warn).frame(width: 5, height: 5)
-            Text(msg).font(.system(size: 11)).foregroundStyle(G.dim)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button(label, action: action)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(G.warn).buttonStyle(.plain)
-        }
-        .padding(.vertical, 7).padding(.bottom, 4)
-    }
-
     private func formatCount(_ value: Int) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -919,6 +896,21 @@ struct SettingsView: View {
     }
 
     // MARK: – Logic
+
+    private var outputModeBinding: Binding<OutputMode> {
+        Binding(get: { model.config.outputMode }, set: { mode in
+            guard mode != model.config.outputMode else { return }
+            var next = model.config
+            next.outputMode = mode
+            do {
+                try model.saveConfig(next)
+                draft.outputMode = model.config.outputMode
+                saveMsg = ""
+            } catch {
+                saveMsg = "Delivery unchanged: \(error.localizedDescription)"
+            }
+        })
+    }
 
     private var inputDeviceBinding: Binding<String> {
         Binding(get: { draft.inputDevice ?? "" },

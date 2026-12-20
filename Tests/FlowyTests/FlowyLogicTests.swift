@@ -3,6 +3,47 @@ import XCTest
 @testable import Flowy
 
 final class FlowyLogicTests: XCTestCase {
+    func testPracticePreviewsRawSpeechOnceForEitherEngine() {
+        for backend in RecognitionBackend.allCases {
+            let session = RecordingSession(destination: .practice, backend: backend)
+            var active: RecordingSession? = session
+            XCTAssertEqual(session.finish(.success(" hello comma \n"), active: &active), .preview("hello comma"))
+            XCTAssertNil(session.finish(.success("duplicate"), active: &active))
+        }
+    }
+
+    func testPracticeFailureAndSilenceEndWithoutDelivery() {
+        let results: [Result<String, Error>] = [.failure(FlowyError.message("Unavailable")), .success(" \n")]
+        for result in results {
+            let session = RecordingSession(destination: .practice, backend: .apple)
+            var active: RecordingSession? = session
+            guard case .failure(let message)? = session.finish(result, active: &active) else {
+                return XCTFail("Expected a practice error")
+            }
+            XCTAssertFalse(message.isEmpty)
+            XCTAssertNil(active)
+        }
+    }
+
+    func testDiscardSuppressesPracticeTextAndErrors() {
+        let results: [Result<String, Error>] = [.success("private"), .failure(FlowyError.message("Late error"))]
+        for result in results {
+            let session = RecordingSession(destination: .practice, backend: .whisper)
+            var active: RecordingSession? = session
+            session.discardPractice()
+            XCTAssertEqual(session.finish(result, active: &active), .discarded)
+            XCTAssertNil(active)
+        }
+    }
+
+    func testLatePracticeCallbackCannotConsumeNewDictation() {
+        let old = RecordingSession(destination: .practice, backend: .apple)
+        let current = RecordingSession(destination: .dictation, backend: .apple)
+        var active: RecordingSession? = current
+        XCTAssertNil(old.finish(.success("private"), active: &active))
+        XCTAssertEqual(current.finish(.success("deliver"), active: &active), .dictation("deliver"))
+    }
+
     func testDictionaryRewriterUsesPhraseBoundariesAndLongestMatchFirst() {
         let dictionary = [
             "flowy": "Flowy",

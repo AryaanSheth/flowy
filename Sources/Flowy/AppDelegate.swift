@@ -2,12 +2,15 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let model = AppModel()
     private var statusItem: NSStatusItem?
     private var settingsController: SettingsWindowController?
     private var overlayController: OverlayWindowController?
     private var hotkeyMonitor: HotkeyMonitor?
+    private var shortcutAvailable = false
+    private var shortcutStarted = false
+    private var hotkeyUpdatePending = false
     private var menuStatusItem: NSMenuItem?
     private var menuOutputItem: NSMenuItem?
     private var menuTotalWordsItem: NSMenuItem?
@@ -42,11 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildStatusItem()
 
         model.onStatusChanged = { [weak self] status in
-            self?.applyStatus(status)
-            self?.playFeedbackSound(for: status)
+            guard let self else { return }
+            self.onboardingController?.setup.statusChanged(status)
+            if status != .recording { self.resetPendingShortcut() }
+            if status == .idle && self.hotkeyUpdatePending { self.installHotkey() }
+            self.applyStatus(status)
+            self.playFeedbackSound(for: status)
         }
-        model.onHotkeyChanged = { [weak self] hotkey in
-            self?.installHotkey(hotkey)
+        model.onHotkeyChanged = { [weak self] _ in
+            self?.installHotkey()
         }
         model.onAudioLevelChanged = { [weak self] level in
             self?.overlayController?.update(level: level)
@@ -63,16 +70,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         setupTranslation()
-        observeSystemSettings()
 
         // Defer hotkey installation to the next run loop cycle.
         // RegisterEventHotKey called during applicationDidFinishLaunching (before
         // the run loop's first iteration) produces a silent no-op on macOS 26 —
         // the registration returns noErr but events are never delivered. Dispatching
         // async ensures Carbon's event infrastructure is live before we register.
-        let initialHotkey = model.config.hotkey
         DispatchQueue.main.async { [weak self] in
-            self?.installHotkey(initialHotkey)
+            self?.installHotkey()
         }
 
         // First-launch hotkey seed: re-register via update() 500 ms after the
@@ -82,28 +87,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !UserDefaults.standard.bool(forKey: Self.hotkeySeededKey) {
             UserDefaults.standard.set(true, forKey: Self.hotkeySeededKey)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self else { return }
-                self.installHotkey(self.model.config.hotkey)
+                guard let self, !self.shortcutStarted else { return }
+                self.installHotkey()
             }
         }
 
         if UserDefaults.standard.bool(forKey: Self.setupCompletedKey) {
-            // Returning user — permissions were granted in a prior session. Warm
-            // the audio/speech engines on the next run-loop cycle. Requesting
-            // authorization synchronously inside applicationDidFinishLaunching
-            // (before the run loop's first iteration) makes TCC abort the process
-            // with a privacy violation even though Info.plist carries the usage
-            // strings — the same early-init hazard that breaks hotkey registration.
             DispatchQueue.main.async { [weak self] in
-                self?.model.requestInitialPermissions()
+                self?.model.warmUpAuthorizedRecognition()
             }
             settingsController?.show()
         } else {
-            // First run — the onboarding wizard requests Speech, Microphone and
-            // Accessibility one at a time, in context, on user tap. Requesting them
-            // eagerly here double-prompts and crashes TCC at launch.
-            showOnboarding()
+            showOnboarding(at: .welcome)
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.refreshPermissions()
+        updateOutputItem()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -144,11 +145,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FlowyLog.info("Translation bridge installed")
     }
 
-    private func showOnboarding() {
-        onboardingController = OnboardingWindowController(model: model) { [weak self] in
+    @objc func resumeSetup() {
+        NotificationCenter.default.post(name: Self.flushSettings, object: model)
+        showOnboarding(at: .access)
+    }
+
+    static let flushSettings = Notification.Name("FlowyFlushSettings")
+
+    private func showOnboarding(at phase: SetupSession.Phase) {
+        model.refreshPermissions()
+        if let onboardingController {
+            onboardingController.show()
+            return
+        }
+        onboardingController = OnboardingWindowController(
+            model: model, phase: phase, shortcutAvailable: shortcutAvailable,
+            onClose: { [weak self] in
+                self?.onboardingController = nil
+            }
+        ) { [weak self] in
             UserDefaults.standard.set(true, forKey: Self.setupCompletedKey)
             self?.onboardingController?.close()
-            self?.onboardingController = nil
             self?.settingsController?.show()
             // Surface the menu bar item by name so first-time users can spot
             // where Flowy lives — the #1 onboarding confusion was "it vanished."
@@ -166,28 +183,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak button] in
             button?.title = ""
             button?.imagePosition = .imageOnly
-        }
-    }
-
-    private func observeSystemSettings() {
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(systemSettingsDeactivated(_:)),
-            name: NSWorkspace.didDeactivateApplicationNotification,
-            object: nil
-        )
-    }
-
-    @objc private func systemSettingsDeactivated(_ notification: Notification) {
-        guard
-            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-            app.bundleIdentifier == "com.apple.systempreferences"
-        else { return }
-
-        if let onboardingController {
-            onboardingController.bringToFront()
-        } else {
-            settingsController?.show()
         }
     }
 
@@ -228,6 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Permissions & Setup…", action: #selector(resumeSetup), keyEquivalent: ""))
         let startItem = NSMenuItem(title: "Start Recording", action: #selector(startRecording), keyEquivalent: "")
         let stopItem = NSMenuItem(title: "Stop Recording", action: #selector(stopRecording), keyEquivalent: "")
         startRecordingItem = startItem
@@ -250,21 +246,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyStatus(model.status)
     }
 
-    private func installHotkey(_ hotkey: String) {
+    private func installHotkey() {
+        guard model.status == .idle else {
+            hotkeyUpdatePending = true
+            return
+        }
+        hotkeyUpdatePending = false
+        let hotkey = model.config.hotkey
+        let mode = model.config.hotkeyMode
         do {
             if hotkeyMonitor == nil {
-                hotkeyMonitor = try HotkeyMonitor(hotkey: hotkey, mode: model.config.hotkeyMode)
-                hotkeyMonitor?.onStart = { [weak self] in self?.model.startRecording() }
-                hotkeyMonitor?.onStop = { [weak self] in self?.model.stopRecording() }
+                hotkeyMonitor = try HotkeyMonitor(hotkey: hotkey, mode: mode)
+                hotkeyMonitor?.onStart = { [weak self] in self?.shortcutPressed() }
+                hotkeyMonitor?.onStop = { [weak self] in
+                    guard let self, self.shortcutStarted else { return }
+                    self.shortcutStarted = false
+                    self.model.stopRecording()
+                }
                 try hotkeyMonitor?.start()
             } else {
-                try hotkeyMonitor?.update(hotkey: hotkey, mode: model.config.hotkeyMode)
+                try hotkeyMonitor?.update(hotkey: hotkey, mode: mode)
             }
+            shortcutAvailable = true
         } catch {
+            shortcutAvailable = false
             model.lastError = error.localizedDescription
             FlowyLog.error("Hotkey setup failed: \(error.localizedDescription)")
             NSLog("Hotkey setup failed: \(error.localizedDescription)")
         }
+        onboardingController?.setup.shortcutAvailable = shortcutAvailable
+    }
+
+    private func shortcutPressed() {
+        shortcutStarted = true
+        if model.status == .idle {
+            if let controller = onboardingController, controller.isKey {
+                controller.setup.start()
+            } else {
+                model.startRecording()
+            }
+        } else if model.status == .recording {
+            model.stopRecording()
+        }
+        if model.status != .recording { resetPendingShortcut() }
+    }
+
+    private func resetPendingShortcut() {
+        guard shortcutStarted else { return }
+        shortcutStarted = false
+        hotkeyMonitor?.resetRecordingGesture()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem === startRecordingItem { return model.status == .idle && onboardingController?.isKey != true }
+        if menuItem === stopRecordingItem { return model.status == .recording }
+        return true
     }
 
     private func applyStatus(_ status: AppStatus) {
@@ -274,14 +310,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menuBarTitle = model.config.activeMenuBarLabelEnabled ? status.menuBarTitle : ""
         statusItem?.button?.imagePosition = menuBarTitle.isEmpty ? .imageOnly : .imageLeading
         statusItem?.button?.title = menuBarTitle
-        statusItem?.button?.toolTip = status.toolTip
+        if onboardingController?.setup.capturing == true {
+            statusItem?.button?.toolTip = "Flowy practice: \(status.label)"
+        } else {
+            statusItem?.button?.toolTip = status.toolTip
+        }
         menuStatusItem?.title = "Status: \(status.menuTitle)"
-        menuOutputItem?.title = "Output: \(model.config.outputMode.title)"
+        updateOutputItem()
         startRecordingItem?.isEnabled = status == .idle
         stopRecordingItem?.isEnabled = status == .recording
         updateMenuError(model.lastError)
         updateMenuStats(model.stats)
         overlayController?.update(status: status)
+    }
+
+    private func updateOutputItem() {
+        let mode = model.permissions.accessibilityTrusted ? model.config.outputMode : .clipboard
+        menuOutputItem?.title = onboardingController?.setup.capturing == true ? "Output: Practice preview" : "Output: \(mode.title)"
     }
 
     private func playFeedbackSound(for status: AppStatus) {
@@ -327,10 +372,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
+        onboardingController?.close()
         settingsController?.show()
     }
 
     @objc private func startRecording() {
+        guard onboardingController?.isKey != true else { return }
         model.startRecording()
     }
 
@@ -368,8 +415,8 @@ private extension AppStatus {
     var toolTip: String {
         switch self {
         case .idle: return "Flowy is ready"
-        case .recording: return "Flowy is recording. Press the hotkey again to stop."
-        case .transcribing: return "Flowy is transcribing and inserting text."
+        case .recording: return "Flowy is recording. Choose Stop Recording to stop."
+        case .transcribing: return "Flowy is transcribing."
         }
     }
 }

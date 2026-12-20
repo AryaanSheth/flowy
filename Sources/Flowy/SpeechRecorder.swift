@@ -33,13 +33,12 @@ final class SpeechRecorder {
     func warmUpRecognizer(localeIdentifier: String? = nil) {
         recognizer = Self.makeRecognizer(localeIdentifier: localeIdentifier)
         guard recognizer?.isAvailable == true,
+              recognizer?.supportsOnDeviceRecognition == true,
               SFSpeechRecognizer.authorizationStatus() == .authorized else { return }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = false
         req.taskHint = .dictation
-        if recognizer?.supportsOnDeviceRecognition == true {
-            req.requiresOnDeviceRecognition = true
-        }
+        req.requiresOnDeviceRecognition = true
         let task = recognizer?.recognitionTask(with: req) { _, _ in }
         req.endAudio()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { task?.cancel() }
@@ -66,10 +65,22 @@ final class SpeechRecorder {
         recognizer = Self.makeRecognizer(localeIdentifier: localeIdentifier)
         guard recognizer != nil else {
             let localeName = localeIdentifier ?? Locale.current.identifier
-            throw FlowyError.message("Speech Recognition is unavailable for \(localeName). Choose another language in Settings.")
+            throw FlowyError.message("Speech Recognition is unavailable for \(localeName). Choose another language or use local Whisper.")
         }
         guard recognizer?.isAvailable == true else {
             throw FlowyError.message("macOS Speech Recognition is unavailable. Enable Siri and Dictation in System Settings, then try again.")
+        }
+        guard recognizer?.supportsOnDeviceRecognition == true else {
+            let localeName = localeIdentifier ?? Locale.current.identifier
+            throw FlowyError.message("On-device speech recognition is unavailable for \(localeName). Choose another language or use local Whisper.")
+        }
+
+        try configureInputDevice(uid: deviceUID)
+
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 else {
+            throw FlowyError.message("No microphone input format is available")
         }
 
         generation &+= 1
@@ -87,8 +98,6 @@ final class SpeechRecorder {
         vadWorkItem = nil
         vadFired = false
 
-        try configureInputDevice(uid: deviceUID)
-
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
@@ -97,9 +106,7 @@ final class SpeechRecorder {
         if !contextualStrings.isEmpty {
             request.contextualStrings = contextualStrings
         }
-        if recognizer?.supportsOnDeviceRecognition == true {
-            request.requiresOnDeviceRecognition = true
-        }
+        request.requiresOnDeviceRecognition = true
         recognitionRequest = request
 
         recognitionTask = recognizer?.recognitionTask(with: request) { [weak self] result, error in
@@ -134,12 +141,6 @@ final class SpeechRecorder {
             }
         }
 
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else {
-            throw FlowyError.message("No microphone input format is available")
-        }
-
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak request] buffer, _ in
             request?.append(buffer)
             if let self, let onLevel,
@@ -152,7 +153,30 @@ final class SpeechRecorder {
         }
         tapInstalled = true
 
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            generation &+= 1
+            vadWorkItem?.cancel()
+            vadWorkItem = nil
+            finalTimeout?.cancel()
+            finalTimeout = nil
+            if tapInstalled {
+                engine.inputNode.removeTap(onBus: 0)
+                tapInstalled = false
+            }
+            engine.stop()
+            recognitionTask?.cancel()
+            recognitionTask = nil
+            recognitionRequest = nil
+            self.completion = nil
+            bestText = ""
+            finished = false
+            stopping = false
+            vadCallback = nil
+            vadFired = false
+            throw error
+        }
     }
 
     func stop() {

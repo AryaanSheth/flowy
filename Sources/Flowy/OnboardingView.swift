@@ -3,418 +3,298 @@ import AVFoundation
 import Speech
 import SwiftUI
 
-// MARK: – Shared primitives (scoped to this file)
-
-private struct VisualEffect: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blending: NSVisualEffectView.BlendingMode
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = blending
-        v.state = .active
-        return v
+extension AppConfig {
+    var shortcutInstructions: String {
+        let keys = hotkey.split(separator: "+").map { part -> String in
+            switch part.lowercased() {
+            case "alt", "opt", "option": return "Option"
+            case "cmd", "command", "meta": return "Command"
+            case "ctrl", "control": return "Control"
+            case "cmdorctrl", "commandorcontrol": return "Command or Control"
+            default: return String(part)
+            }
+        }.joined(separator: " + ")
+        switch hotkeyMode {
+        case .hold: return "Hold \(keys) while speaking, then release to stop. Or tap once to start and again to stop."
+        case .toggle: return "Tap \(keys) to start. Tap again to stop."
+        }
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
-}
 
-private enum G {
-    static let text   = Color.white
-    static let dim    = Color.white.opacity(0.48)
-    static let faint  = Color.white.opacity(0.22)
-    static let border = Color.white.opacity(0.09)
-    static let fill   = Color.white.opacity(0.055)
-    static let teal   = Color(red: 0.10, green: 0.80, blue: 0.72)
-}
-
-private struct PrimaryBtn: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.black.opacity(0.85))
-            .padding(.horizontal, 28).padding(.vertical, 9)
-            .background(
-                G.teal.opacity(configuration.isPressed ? 0.7 : 1),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
+    func deliveryDescription(trusted: Bool) -> String {
+        if outputMode == .clipboard || !trusted {
+            return "Clipboard only. After transcription, press Command + V to paste."
+        }
+        let timing = liveStreamingEnabled && recognitionBackend == .apple
+            ? "Flowy can insert words as you speak."
+            : "Flowy tries to insert the final text after you stop."
+        let copy = outputMode == .typeAndClipboard ? " It also copies the final text." : ""
+        return timing + copy + " In clipboard-only apps, paste with Command + V."
     }
 }
 
-// MARK: – Main view
+struct AccessChecklist: View {
+    @ObservedObject var model: AppModel
+    let backend: RecognitionBackend
+    @State private var requesting: Permission?
+
+    private enum Permission: String {
+        case microphone = "Microphone"
+        case speech = "Speech Recognition"
+        case accessibility = "Accessibility"
+
+        var status: Status {
+            switch self {
+            case .microphone:
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .authorized: return .allowed
+                case .denied: return .denied
+                case .notDetermined: return .pending
+                case .restricted: return .restricted
+                @unknown default: return .restricted
+                }
+            case .speech:
+                switch SFSpeechRecognizer.authorizationStatus() {
+                case .authorized: return .allowed
+                case .denied: return .denied
+                case .notDetermined: return .pending
+                case .restricted: return .restricted
+                @unknown default: return .restricted
+                }
+            case .accessibility:
+                return AXIsProcessTrusted() ? .allowed : .optional
+            }
+        }
+
+        var reason: String {
+            switch self {
+            case .microphone: return "Lets Flowy hear you while recording."
+            case .speech: return "Lets Apple recognize speech on this Mac."
+            case .accessibility: return "Optional for insertion. Skip it to copy text and paste manually with Command + V."
+            }
+        }
+    }
+
+    private enum Status: String {
+        case allowed = "Allowed"
+        case denied = "Denied"
+        case pending = "Not requested"
+        case restricted = "Restricted"
+        case optional = "Off"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            row(.microphone)
+            if backend == .apple {
+                Divider()
+                row(.speech)
+            }
+            Divider()
+            row(.accessibility)
+        }
+    }
+
+    private func row(_ permission: Permission) -> some View {
+        let status = permission.status
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(permission.rawValue).font(.headline)
+                Spacer()
+                Text(requesting == permission ? "Waiting…" : status.rawValue)
+                    .foregroundStyle(.secondary)
+                if status == .pending || status == .denied || status == .optional {
+                    Button(status == .pending ? "Allow" : "Open Settings") {
+                        act(on: permission)
+                    }
+                    .accessibilityLabel(status == .pending ? "Allow \(permission.rawValue)" : "Open \(permission.rawValue) Settings")
+                    .disabled(requesting != nil)
+                }
+            }
+            Text(permission.reason).foregroundStyle(.secondary)
+            if status == .denied || status == .optional {
+                Text("System Settings → Privacy & Security → \(permission.rawValue): turn on Flowy\(permission == .accessibility ? " or add it with +" : "").")
+            } else if status == .restricted {
+                Text("macOS prevents changes here. Check Screen Time restrictions or contact your administrator.")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func act(on permission: Permission) {
+        switch permission.status {
+        case .pending:
+            requesting = permission
+            let finish = {
+                DispatchQueue.main.async {
+                    requesting = nil
+                    model.refreshPermissions()
+                }
+            }
+            switch permission {
+            case .microphone: AVCaptureDevice.requestAccess(for: .audio) { _ in finish() }
+            case .speech: SFSpeechRecognizer.requestAuthorization { _ in finish() }
+            case .accessibility: break
+            }
+        case .denied:
+            let pane = permission == .speech ? "Privacy_SpeechRecognition" : "Privacy_Microphone"
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+                NSWorkspace.shared.open(url)
+            }
+        case .optional:
+            TextOutput.openAccessibilitySettings()
+        case .allowed, .restricted:
+            model.refreshPermissions()
+        }
+    }
+}
 
 struct OnboardingView: View {
     @ObservedObject var model: AppModel
-    var onComplete: () -> Void
-    var onPermissionPromptClosed: () -> Void = {}
+    @ObservedObject var setup: SetupSession
+    let close: () -> Void
+    let complete: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
-    @State private var stepIndex = 0
-    // steps: 0=welcome, 1=speech, 2=microphone, 3=accessibility, 4=done
-
-    private let pollTimer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
+    private var teal: Color {
+        scheme == .dark ? Color(red: 0.10, green: 0.80, blue: 0.72) : Color(red: 0, green: 0.40, blue: 0.37)
+    }
 
     var body: some View {
-        ZStack {
-            VisualEffect(material: .hudWindow, blending: .behindWindow)
-                .ignoresSafeArea()
-            Color(red: 0.08, green: 0.09, blue: 0.10).opacity(0.82)
-                .ignoresSafeArea()
-
-            Group {
-                switch stepIndex {
-                case 0:  welcomeScreen
-                case 4:  doneScreen
-                default: permissionScreen(stepIndex)
-                }
-            }
-            .transition(.asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
-                removal:   .move(edge: .leading).combined(with: .opacity)
-            ))
-            .id(stepIndex)
-        }
-        .environment(\.colorScheme, .dark)
-        .frame(width: 440, height: 480)
-        .onReceive(pollTimer) { _ in
-            model.refreshPermissions()
-            autoAdvanceIfGranted()
-        }
-    }
-
-    // MARK: – Screens
-
-    private var welcomeScreen: some View {
         VStack(spacing: 0) {
-            Spacer()
-
-            waveLogo
-                .padding(.bottom, 22)
-
-            Text("Welcome to flowy")
-                .font(.system(size: 22, weight: .semibold, design: .default))
-                .foregroundStyle(G.text)
-                .tracking(-0.4)
-                .padding(.bottom, 10)
-
-            Text("Dictate anywhere on your Mac.\nLocal, private, instant.")
-                .font(.system(size: 13))
-                .foregroundStyle(G.dim)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
-                .padding(.bottom, 44)
-
-            Button("Get Started") {
-                withAnimation(.easeInOut(duration: 0.22)) { stepIndex = 1 }
+            HStack(spacing: 10) {
+                Image(systemName: "waveform").font(.title).foregroundStyle(teal).accessibilityHidden(true)
+                Text("Flowy").font(.title2.bold())
+                Spacer()
+                Text("Step \(setup.phase.rawValue + 1) of 4 · \(setup.phase.title)")
+                    .font(.headline).foregroundStyle(.secondary)
             }
-            .buttonStyle(PrimaryBtn())
-            .padding(.bottom, 14)
-
-            Text("Takes about 30 seconds")
-                .font(.system(size: 11))
-                .foregroundStyle(G.faint)
-
-            Spacer()
-        }
-        .padding(.horizontal, 48)
-    }
-
-    private func permissionScreen(_ step: Int) -> some View {
-        let info = permInfo(step)
-        let granted = isGranted(step)
-
-        return VStack(spacing: 0) {
-            progressDots
-                .padding(.top, 32)
-
-            Spacer()
-
-            Image(systemName: info.icon)
-                .font(.system(size: 38, weight: .thin))
-                .foregroundStyle(granted ? G.teal : G.dim)
-                .padding(.bottom, 20)
-
-            Text(info.title)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(G.text)
-                .tracking(-0.3)
-                .padding(.bottom, 8)
-
-            Text(info.description)
-                .font(.system(size: 12))
-                .foregroundStyle(G.dim)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .frame(maxWidth: 300)
-                .padding(.bottom, 32)
-
-            if granted {
-                grantedBadge
-                    .padding(.bottom, 24)
-                Button("Continue") {
-                    withAnimation(.easeInOut(duration: 0.22)) { stepIndex += 1 }
-                }
-                .buttonStyle(PrimaryBtn())
-            } else {
-                Spacer().frame(height: 34 + 24)  // mirror badge + margin height
-                Button(info.actionLabel) { grantAction(step) }
-                    .buttonStyle(PrimaryBtn())
-                if step == 3 {
-                    Button("Skip for now") {
-                        withAnimation(.easeInOut(duration: 0.22)) { stepIndex = 4 }
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(G.faint)
-                    .buttonStyle(.plain)
-                    .padding(.top, 12)
-                }
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal, 48)
-    }
-
-    private var doneScreen: some View {
-        VStack(spacing: 0) {
-            Spacer()
-
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 38, weight: .thin))
-                .foregroundStyle(G.teal)
-                .padding(.bottom, 14)
-
-            Text("You're all set!")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(G.text)
-                .tracking(-0.4)
-                .padding(.bottom, 18)
-
-            // Where to find Flowy — it has no dock icon and no window.
-            menuBarHint
-                .padding(.bottom, 18)
-
-            // How to dictate, as numbered steps.
-            VStack(alignment: .leading, spacing: 12) {
-                usageStep(1) {
-                    HStack(spacing: 6) {
-                        Text("Press").foregroundStyle(G.dim)
-                        hotkeyDisplay
+            .padding(.horizontal, 28).padding(.vertical, 18)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    switch setup.phase {
+                    case .welcome:
+                        heading("Welcome to Flowy", "Turn your voice into text on this Mac. No account required. Try a short phrase that stays in this window.")
+                        detail("mic", "Choose what to allow", "Check access for \(model.config.recognitionBackend.title). Accessibility is optional.")
+                        detail("text.bubble", "Try your shortcut", "Practice without typing into another app, changing the clipboard or saving to history.")
+                        detail("menubar.rectangle", "Come back anytime", "Choose Permissions & Setup from the Flowy microphone menu in the menu bar.")
+                    case .access:
+                        heading("Check access", "For \(model.config.recognitionBackend.title). Return here after changing System Settings.")
+                        AccessChecklist(model: model, backend: model.config.recognitionBackend)
+                    case .practice:
+                        practice
+                    case .finish:
+                        heading("Dictate in another app", "Place the cursor in a text field where you want to write.")
+                        shortcut
+                        detail("doc.on.clipboard", "Where your words go", model.config.deliveryDescription(trusted: model.permissions.accessibilityTrusted))
+                        detail("menubar.rectangle", "Find Flowy in the menu bar", "Click the microphone for Settings or Permissions & Setup. Flowy has no Dock icon.")
                     }
                 }
-                usageStep(2) {
-                    Text("Speak — text appears at your cursor")
-                        .foregroundStyle(G.dim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(28)
+            }
+            .id(setup.phase)
+            Divider()
+            HStack(spacing: 12) {
+                Button("Set Up Later", action: close).keyboardShortcut(.cancelAction)
+                Spacer()
+                if setup.phase != .welcome {
+                    Button("Back") { setup.back() }
                 }
-                usageStep(3) {
-                    Text("Press again to stop (or hold, then release)")
-                        .foregroundStyle(G.dim)
-                }
-            }
-            .font(.system(size: 12))
-            .padding(.bottom, 26)
-
-            Button("Open Settings") { onComplete() }
-                .buttonStyle(PrimaryBtn())
-
-            Spacer()
-        }
-        .padding(.horizontal, 40)
-    }
-
-    // MARK: – Reusable bits
-
-    private var waveLogo: some View {
-        Canvas { ctx, size in
-            var p = Path()
-            let h = size.height, w = size.width
-            p.move(to: .init(x: 0, y: h * 0.5))
-            p.addCurve(to: .init(x: w * 0.5, y: h * 0.5),
-                       control1: .init(x: w * 0.15, y: h * 0.1),
-                       control2: .init(x: w * 0.35, y: h * 0.9))
-            p.addCurve(to: .init(x: w, y: h * 0.5),
-                       control1: .init(x: w * 0.65, y: h * 0.1),
-                       control2: .init(x: w * 0.85, y: h * 0.9))
-            ctx.stroke(p, with: .color(G.teal),
-                       style: StrokeStyle(lineWidth: 2, lineCap: .round))
-        }
-        .frame(width: 52, height: 28)
-    }
-
-    private var grantedBadge: some View {
-        HStack(spacing: 6) {
-            Circle().fill(G.teal).frame(width: 6, height: 6)
-            Text("Access granted")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(G.teal)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 7)
-        .background(G.teal.opacity(0.08), in: Capsule())
-        .overlay(Capsule().strokeBorder(G.teal.opacity(0.18), lineWidth: 1))
-    }
-
-    private var progressDots: some View {
-        HStack(spacing: 6) {
-            ForEach(1...3, id: \.self) { i in
-                Capsule()
-                    .fill(i == stepIndex ? G.teal : G.border)
-                    .frame(width: i == stepIndex ? 22 : 6, height: 6)
-            }
-        }
-        .animation(.spring(duration: 0.3), value: stepIndex)
-    }
-
-    private var hotkeyDisplay: some View {
-        HStack(spacing: 6) {
-            ForEach(formattedHotkey, id: \.self) { key in
-                Text(key)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(G.text)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(G.fill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(G.border, lineWidth: 1))
-            }
-        }
-    }
-
-    // Shows a faux menu bar so the user knows Flowy lives in the top-right
-    // status area — there is no dock icon and no main window.
-    private var menuBarHint: some View {
-        VStack(spacing: 12) {
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(G.fill)
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(G.border, lineWidth: 1))
-                    .frame(height: 28)
-                    .overlay(alignment: .trailing) {
-                        HStack(spacing: 14) {
-                            Image(systemName: "wifi")
-                            Image(systemName: "battery.75")
-                            Image(systemName: "magnifyingglass")
-                            // Flowy's icon, ringed to draw the eye.
-                            waveLogo
-                                .frame(width: 18, height: 11)
-                                .padding(5)
-                                .background(G.teal.opacity(0.14), in: Circle())
-                                .overlay(Circle().strokeBorder(G.teal.opacity(0.5), lineWidth: 1))
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(G.faint)
-                        .padding(.trailing, 8)
+                switch setup.phase {
+                case .welcome:
+                    Button("Get Started") { setup.phase = .access }.keyboardShortcut(.defaultAction)
+                case .access:
+                    Button(model.permissions.accessibilityTrusted ? "Continue" : "Continue with Clipboard") {
+                        setup.phase = .practice
                     }
-            }
-
-            Text("Flowy lives in your menu bar — top-right.\nNo dock icon; it runs quietly in the background.")
-                .font(.system(size: 12))
-                .foregroundStyle(G.dim)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-        }
-    }
-
-    private func usageStep<C: View>(_ n: Int, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(spacing: 10) {
-            Text("\(n)")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(G.teal)
-                .frame(width: 20, height: 20)
-                .background(G.teal.opacity(0.12), in: Circle())
-            content()
-            Spacer(minLength: 0)
-        }
-    }
-
-    // MARK: – Data helpers
-
-    private struct PermInfo {
-        let icon: String
-        let title: String
-        let description: String
-        let actionLabel: String
-    }
-
-    private func permInfo(_ step: Int) -> PermInfo {
-        switch step {
-        case 1: return PermInfo(
-            icon: "waveform",
-            title: "Speech Recognition",
-            description: "Flowy uses macOS's on-device engine — your voice is never sent to a server.",
-            actionLabel: "Grant Access"
-        )
-        case 2: return PermInfo(
-            icon: "mic",
-            title: "Microphone",
-            description: "To hear you speak, Flowy needs access to your microphone.",
-            actionLabel: "Grant Access"
-        )
-        case 3: return PermInfo(
-            icon: "keyboard",
-            title: "Accessibility",
-            description: "To type transcribed text into any app, Flowy needs Accessibility. Without it, text goes to clipboard only.",
-            actionLabel: "Open Settings"
-        )
-        default: return PermInfo(icon: "", title: "", description: "", actionLabel: "")
-        }
-    }
-
-    private func isGranted(_ step: Int) -> Bool {
-        switch step {
-        case 1: return model.permissions.speechAuthorized
-        case 2: return model.permissions.microphoneAuthorized
-        case 3: return model.permissions.accessibilityTrusted
-        default: return false
-        }
-    }
-
-    private func grantAction(_ step: Int) {
-        switch step {
-        case 1:
-            SFSpeechRecognizer.requestAuthorization { _ in
-                DispatchQueue.main.async {
-                    model.refreshPermissions()
-                    refocusAfterPermissionPrompt()
+                    .disabled(!hasAccess)
+                    .keyboardShortcut(.defaultAction)
+                case .practice:
+                    Button(model.practiceTranscript == nil ? "Skip Practice" : "Continue") {
+                        setup.discard()
+                        setup.phase = .finish
+                    }
+                    .disabled(setup.capturing)
+                case .finish:
+                    Button("Finish & Open Settings", action: complete).keyboardShortcut(.defaultAction)
                 }
             }
-        case 2:
-            AVCaptureDevice.requestAccess(for: .audio) { _ in
-                DispatchQueue.main.async {
-                    model.refreshPermissions()
-                    refocusAfterPermissionPrompt()
+            .padding(.horizontal, 24).padding(.vertical, 18)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: hasAccess) { allowed in
+            if !allowed && (setup.phase == .practice || setup.phase == .finish) {
+                setup.discard()
+                setup.phase = .access
+            }
+        }
+    }
+
+    private var hasAccess: Bool {
+        model.permissions.microphoneAuthorized && (model.config.recognitionBackend != .apple || model.permissions.speechAuthorized)
+    }
+
+    private func heading(_ title: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(.title3).foregroundStyle(.secondary)
+        }
+    }
+
+    private func detail(_ icon: String, _ title: String, _ description: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon).font(.title2).foregroundStyle(teal).frame(width: 26).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(description).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var shortcut: some View {
+        detail("keyboard", setup.shortcutAvailable ? "Your shortcut" : "Shortcut unavailable",
+               setup.shortcutAvailable ? model.config.shortcutInstructions : "Choose another shortcut in Flowy Settings → Record.")
+    }
+
+    @ViewBuilder
+    private var practice: some View {
+        heading("Try it here", "Practice is optional. Nothing is pasted, copied or saved to history. Leaving this step clears the preview.")
+        shortcut
+        Text("Start with this window active. A new recording started in another app is ordinary dictation.")
+            .foregroundStyle(.secondary)
+        HStack {
+            Button {
+                if setup.capturing { model.stopRecording() } else { setup.start() }
+            } label: {
+                Label(setup.capturing ? "Stop Practice" : (setup.attempted ? "Try Again" : "Start Practice"),
+                      systemImage: setup.capturing ? "stop.fill" : "mic.fill")
+            }
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.status != .idle && !(setup.capturing && model.status == .recording))
+            if setup.attempted {
+                Button("Discard") { setup.discard() }
+            }
+        }
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Temporary preview").font(.headline).foregroundStyle(teal)
+                if setup.capturing {
+                    Text(model.status == .recording ? "Listening…" : "Transcribing…")
+                } else if model.status != .idle {
+                    Text("Waiting for the current recording to finish…")
+                } else if let transcript = model.practiceTranscript {
+                    Text(transcript).font(.title3)
+                } else if setup.attempted, let error = model.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                    Text("Review access with Back, or change language or engine in Flowy Settings → Record.")
+                } else {
+                    Text("Try saying “Let’s meet tomorrow at noon.”").foregroundStyle(.secondary)
                 }
             }
-        case 3:
-            TextOutput.requestAccessibilityAccess()
-            TextOutput.openAccessibilitySettings()
-        default:
-            break
-        }
-    }
-
-    private func refocusAfterPermissionPrompt() {
-        onPermissionPromptClosed()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            onPermissionPromptClosed()
-        }
-    }
-
-    private func autoAdvanceIfGranted() {
-        // Auto-advance speech and mic only — accessibility needs manual confirm
-        guard stepIndex == 1 || stepIndex == 2 else { return }
-        if isGranted(stepIndex) {
-            withAnimation(.easeInOut(duration: 0.22)) { stepIndex += 1 }
-        }
-    }
-
-    private var formattedHotkey: [String] {
-        model.config.hotkey.split(separator: "+").map { part in
-            switch part.lowercased() {
-            case "cmdorctrl", "cmd", "command": return "⌘"
-            case "shift":                        return "⇧"
-            case "alt", "option":               return "⌥"
-            case "ctrl", "control":             return "⌃"
-            case "space":                       return "Space"
-            default:                            return String(part)
-            }
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+            .padding(8)
         }
     }
 }

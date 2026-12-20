@@ -26,12 +26,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
-        window.backgroundColor = .clear
-        window.isOpaque = false
+        window.appearance = nil
+        window.backgroundColor = .windowBackgroundColor
+        window.isOpaque = true
         window.contentView = hostingView
         window.center()
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
 
         super.init()
         window.delegate = self

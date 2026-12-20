@@ -13,6 +13,7 @@ final class HotkeyMonitor {
     private var keyHeld = false
     private var tapLatched = false
     private var pressStartedAt: Date?
+    private var gestureGeneration = 0
 
     private static var nextID: UInt32 = 1
     private let tapLatchThreshold: TimeInterval = 0.35
@@ -77,6 +78,11 @@ final class HotkeyMonitor {
         handlerRef = nil
 
         keyHeld = false
+        resetRecordingGesture()
+    }
+
+    func resetRecordingGesture() {
+        gestureGeneration &+= 1
         tapLatched = false
         pressStartedAt = nil
     }
@@ -89,8 +95,7 @@ final class HotkeyMonitor {
         registeredIDs.removeAll()
 
         keyHeld = false
-        tapLatched = false
-        pressStartedAt = nil
+        resetRecordingGesture()
 
         for modifiers in parsedHotkey.carbonModifierVariants {
             let id = Self.nextID
@@ -148,6 +153,14 @@ final class HotkeyMonitor {
         return noErr
     }
 
+    private func enqueue(_ action: (() -> Void)?) {
+        let generation = gestureGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard self?.gestureGeneration == generation else { return }
+            action?()
+        }
+    }
+
     private func handlePressed() {
         guard !keyHeld else { return }
         keyHeld = true
@@ -155,36 +168,34 @@ final class HotkeyMonitor {
         if mode == .toggle {
             tapLatched.toggle()
             pressStartedAt = nil
-            DispatchQueue.main.async {
-                self.tapLatched ? self.onStart?() : self.onStop?()
-            }
+            enqueue(tapLatched ? onStart : onStop)
             return
         }
 
         if tapLatched {
             tapLatched = false
             pressStartedAt = nil
-            DispatchQueue.main.async { self.onStop?() }
+            enqueue(onStop)
             return
         }
 
         pressStartedAt = Date()
-        DispatchQueue.main.async { self.onStart?() }
+        enqueue(onStart)
     }
 
     private func handleReleased() {
         guard keyHeld else { return }
         keyHeld = false
 
-        guard mode == .hold else { return }
+        guard mode == .hold, let started = pressStartedAt else { return }
 
-        let elapsed = pressStartedAt.map { Date().timeIntervalSince($0) } ?? tapLatchThreshold
+        let elapsed = Date().timeIntervalSince(started)
         pressStartedAt = nil
 
         if elapsed < tapLatchThreshold {
             tapLatched = true
         } else {
-            DispatchQueue.main.async { self.onStop?() }
+            enqueue(onStop)
         }
     }
 }
