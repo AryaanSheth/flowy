@@ -5,6 +5,23 @@ import XCTest
 
 @MainActor
 final class Row7RecordingHotkeyTests: XCTestCase {
+    func testRecordingWaveIsFlatForSilenceAndStaysInsideTheMeterAtPeak() {
+        for size in [CGSize(width: 24, height: 10), CGSize(width: 64, height: 20)] {
+            let rect = CGRect(origin: CGPoint(x: 7, y: 13), size: size)
+            func bounds(_ level: Double) -> CGRect {
+                FloweyDesign.Wave(level: level).path(in: rect).boundingRect
+            }
+            for level in [0.0, -1, .nan, .infinity] {
+                XCTAssertEqual(bounds(level).height, 0)
+                XCTAssertEqual(bounds(level).midY, rect.midY)
+            }
+            XCTAssertGreaterThan(bounds(0.2).height, 0)
+            XCTAssertGreaterThan(bounds(1).height, bounds(0.2).height)
+            XCTAssertEqual(bounds(2), bounds(1))
+            XCTAssertTrue(rect.contains(bounds(1).insetBy(dx: -1, dy: -1)))
+        }
+    }
+
     private func drain() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
