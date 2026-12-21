@@ -58,6 +58,7 @@ private final class MeetingSegment {
     let samples: WhisperSamples
     var framesLeft: Int
     var full = false
+    private(set) var receivedFrames = false
     private let interruptionLock = NSLock()
     private var interrupted = false
     private var closed = false
@@ -76,6 +77,7 @@ private final class MeetingSegment {
         if frames <= framesLeft {
             samples.append(buffer)
             framesLeft -= frames
+            if frames > 0 { receivedFrames = true }
         } else {
             framesLeft = 0
         }
@@ -251,6 +253,10 @@ final class LocalMeeting: ObservableObject {
         let segments = active.map(\.segment)
         guard !stopInput() else {
             fail("Input changed. Audio discarded.")
+            return
+        }
+        if segments.count == 2, segments[0].receivedFrames != segments[1].receivedFrames {
+            fail("One microphone sent no audio. Recording discarded. Check both inputs and try again.")
             return
         }
         do {

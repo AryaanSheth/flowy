@@ -250,4 +250,33 @@ final class LocalMeetingTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testPairedReviewDistinguishesMissingBuffersFromSilence() async throws {
+        let a = MeetingDevice(device: AudioInputDevice(uid: "fixture-a", name: "Input A"), id: 101)
+        let b = MeetingDevice(device: AudioInputDevice(uid: "fixture-b", name: "Input B"), id: 102)
+        let pair = try XCTUnwrap(MeetingPair(a, b))
+        for secondInputDeliversSilence in [false, true] {
+            let first = try SyntheticInput()
+            let second = try SyntheticInput()
+            let inputs = [a.device.uid: first, b.device.uid: second]
+            var transcriptionCount = 0
+            let meeting = LocalMeeting(available: { true }, authorize: { true },
+                devices: { [a, b] }, openDevice: { try XCTUnwrap(inputs[$0]) }) { _ in
+                    transcriptionCount += 1
+                    return "Alpha."
+                }
+            await meeting.start(consented: true, pair: pair)?.value
+            try first.send(0.25)
+            if secondInputDeliversSilence { try second.send(0) }
+            await meeting.end()?.value
+            if secondInputDeliversSilence {
+                XCTAssertEqual(meeting.phase, .transcript("A · Input A\nAlpha.\n\nB · Input B\nNo speech transcribed."))
+                XCTAssertEqual(transcriptionCount, 1)
+            } else {
+                if case .failed = meeting.phase {} else { XCTFail("Missing source was offered for review") }
+                XCTAssertEqual(transcriptionCount, 0)
+            }
+        }
+    }
 }
