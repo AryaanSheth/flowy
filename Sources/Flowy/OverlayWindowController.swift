@@ -71,6 +71,7 @@ final class OverlayWindowController {
         panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: true)
         panel.level = .floating
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hidesOnDeactivate = false
@@ -156,19 +157,18 @@ private struct OverlayPill: View {
             } else {
                 surface(in: Capsule(style: .circular)) {
                     HStack(spacing: FloweyDesign.Space.related) {
+                        Image(systemName: state == .listening ? "mic.fill" : state.status.symbol)
+                            .foregroundStyle(state == .listening ? ink.signal : ink.caption)
+                            .accessibilityHidden(true)
+                        Text(state.title)
                         if !state.terminal && !reduceMotion {
                             meter.accessibilityHidden(true)
-                        } else {
-                            Image(systemName: state == .listening ? "mic.fill" : state.status.symbol)
-                                .foregroundStyle(state == .listening ? ink.signal : ink.caption)
-                                .accessibilityHidden(true)
                         }
-                        Text(state.title)
                     }
                     .font(Instrument.label)
                     .padding(.horizontal, FloweyDesign.Space.inset)
                     .frame(minHeight: 34)
-                    .frame(minWidth: state.terminal ? nil : min(154, availableWidth), alignment: .leading)
+                    .frame(minWidth: state.terminal ? nil : min(154, availableWidth))
                 }
             }
         }
@@ -187,10 +187,12 @@ private struct OverlayPill: View {
 
     private var meter: some View {
         let level = state == .listening && model.level.isFinite ? min(max(model.level, 0), 1) : 0
+        let colors = state == .listening && contrast != .increased && scheme == .dark
+            ? [Instrument.blue, ink.signal, Color.white, ink.signal] : [ink.caption, ink.caption]
         return FloweyDesign.Wave(level: level)
-            .stroke(state == .listening ? ink.signal : ink.caption,
+            .stroke(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing),
                     style: StrokeStyle(lineWidth: contrast == .increased ? 2 : 1.5, lineCap: .round))
-            .frame(width: 38, height: 12)
+            .frame(width: min(64, max(28, availableWidth - 140)), height: 20)
             .animation(.easeOut(duration: state == .processing ? 0.24 : 0.09), value: level)
     }
 }
