@@ -32,6 +32,7 @@ enum RecordingHUD: Equatable {
     }
 
     var detail: String? {
+        let recovery = "Open History → Latest recording."
         switch self {
         case .blocked(let reason): return reason
         case .recognitionFailed: return "Check the microphone and the Flowy menu for details."
@@ -39,9 +40,9 @@ enum RecordingHUD: Equatable {
         case .cancelled(true): return "Check the original field for partial text."
         case .delivery(.insertedWithoutCopy): return "Clipboard copy unconfirmed."
         case .delivery(.requested(let copied)):
-            return "Check the field before pasting. " + (copied ? "Final text copied." : "Final text in History.")
+            return "Check the field before pasting. " + (copied ? "Final text copied." : recovery)
         case .delivery(.copied): return "Check the original field before pasting."
-        case .delivery(.failed): return "Check the field. Recover the final text from History."
+        case .delivery(.failed): return "Check the field. " + recovery
         case .starting, .listening, .processing, .cancelled(false), .delivery(.inserted): return nil
         }
     }

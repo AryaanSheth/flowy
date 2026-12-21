@@ -574,7 +574,8 @@ final class AppModel: ObservableObject {
             let entry = HistoryEntry(text: text, original: transcript.original)
             if updateHistory(.append(entry, limit: config.historySize)) { latestHistoryID = entry.id }
         }
-        let recovery = latestHistoryID == nil ? "Final text available in Latest Transcript." : "Final text saved in History."
+        let recovery = latestHistoryID == nil
+            ? "Open History → Latest recording." : "Final text saved in History."
 
         guard !isDisabled else {
             lastError = "Flowy is disabled for the original app. \(recovery)"
