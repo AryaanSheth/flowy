@@ -25,6 +25,7 @@ struct AppConfig: Codable, Equatable {
     var avoidSecureTextFields: Bool
     var maxRecordingSecs: Int
     var historySize: Int
+    var saveTranscriptHistory = true
     var activeToneID: String?
     var customTones: [TonePreset]
     var experimentalFeaturesEnabled: Bool
@@ -104,7 +105,7 @@ struct AppConfig: Codable, Equatable {
         self.ollamaPrompt = ollamaPrompt
     }
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion
         case hotkey
         case hotkeyMode
@@ -122,6 +123,7 @@ struct AppConfig: Codable, Equatable {
         case avoidSecureTextFields
         case maxRecordingSecs
         case historySize
+        case saveTranscriptHistory
         case activeToneID
         case customTones
         case experimentalFeaturesEnabled
@@ -163,6 +165,7 @@ struct AppConfig: Codable, Equatable {
         avoidSecureTextFields = try c.decodeIfPresent(Bool.self, forKey: .avoidSecureTextFields) ?? true
         maxRecordingSecs = try c.decodeIfPresent(Int.self, forKey: .maxRecordingSecs) ?? 60
         historySize = try c.decodeIfPresent(Int.self, forKey: .historySize) ?? 20
+        saveTranscriptHistory = try c.decodeIfPresent(Bool.self, forKey: .saveTranscriptHistory) ?? true
         activeToneID = try c.decodeIfPresent(String.self, forKey: .activeToneID)
         customTones = try c.decodeIfPresent([TonePreset].self, forKey: .customTones) ?? []
         experimentalFeaturesEnabled = try c.decodeIfPresent(Bool.self, forKey: .experimentalFeaturesEnabled) ?? false
@@ -216,8 +219,7 @@ struct AppConfig: Codable, Equatable {
         }
     }
 
-    func save() throws {
-        let url = Self.configURL
+    func save(to url: URL = Self.configURL) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true

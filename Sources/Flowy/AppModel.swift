@@ -66,10 +66,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var practiceTranscript: String?
     @Published private(set) var lastTranscript: TranscriptResult?
     @Published private(set) var config: AppConfig
-    @Published private(set) var history: [String] = [] {
-        didSet { UserDefaults.standard.set(history, forKey: Self.historyKey) }
-    }
-    private static let historyKey = "history.entries"
+    @Published private(set) var history: [HistoryEntry] = []
+    @Published private(set) var historyError: String?
+    private let historyStore = TranscriptHistory(directory: AppConfig.configURL.deletingLastPathComponent())
+    private var latestHistoryID: UUID?
     @Published private(set) var permissions = PermissionState()
     @Published private(set) var stats: DictationStats {
         didSet {
@@ -111,8 +111,11 @@ final class AppModel: ObservableObject {
     init(config: AppConfig = .load()) {
         self.config = config
         self.stats = .load()
-        let saved = UserDefaults.standard.stringArray(forKey: Self.historyKey) ?? []
-        self.history = Array(saved.prefix(config.historySize))
+        do {
+            history = try historyStore.migrate(from: .standard)
+        } catch {
+            historyError = "Could not open local history. Existing history was not changed."
+        }
         refreshPermissions()
     }
 
@@ -158,7 +161,7 @@ final class AppModel: ObservableObject {
         )
     }
 
-    func saveConfig(_ nextConfig: AppConfig) throws {
+    func saveConfig(_ nextConfig: AppConfig, preloadRecognition: Bool = true) throws {
         let oldConfig = config
         let clean = nextConfig.sanitized()
         try clean.save()
@@ -177,14 +180,14 @@ final class AppModel: ObservableObject {
             onHotkeyChanged?(clean.hotkey)
         }
 
-        if clean.recognitionBackend == .apple,
+        if preloadRecognition, clean.recognitionBackend == .apple,
            oldConfig.recognitionBackend != .apple || oldConfig.recognitionLocaleIdentifier != clean.recognitionLocaleIdentifier {
             warmUpAuthorizedRecognition()
         }
 
         // Preload (and on first use, download) the Whisper model when the user
         // switches to it or picks a different model, so the first recording isn't slow.
-        if clean.recognitionBackend == .whisper,
+        if preloadRecognition, clean.recognitionBackend == .whisper,
            oldConfig.recognitionBackend != .whisper || oldConfig.whisperModel != clean.whisperModel {
             whisperRecorder.warmUp(model: clean.whisperModel)
         }
@@ -223,8 +226,11 @@ final class AppModel: ObservableObject {
         resetRecording()
     }
 
+    var captureAvailable: Bool { status == .idle && activeSession == nil }
+    var onWillBeginCapture: (() -> Void)?
+
     private func startRecording(destination: RecordingSession.Destination) {
-        guard status == .idle, activeSession == nil else { return }
+        guard captureAvailable else { return }
 
         if destination == .practice { practiceTranscript = nil }
         lastError = nil
@@ -281,6 +287,8 @@ final class AppModel: ObservableObject {
     }
 
     private func beginCapture(_ session: RecordingSession) {
+        // The session already reserves input. Release meeting capture even if startup throws.
+        onWillBeginCapture?()
         do {
             let onLevel: (Double) -> Void = { [weak self] level in
                 DispatchQueue.main.async {
@@ -365,8 +373,30 @@ final class AppModel: ObservableObject {
     }
 
     func clearHistory() {
+        guard updateHistory(.clear) else { return }
+        clearTranscriptRecovery()
+    }
+
+    func deleteHistoryEntry(_ id: UUID) {
+        guard updateHistory(.delete(id)) else { return }
+        if latestHistoryID == id { clearTranscriptRecovery() }
+    }
+
+    private func clearTranscriptRecovery() {
+        latestHistoryID = nil
         lastTranscript = nil
-        history.removeAll()
+    }
+
+    @discardableResult
+    private func updateHistory(_ change: TranscriptHistory.Change) -> Bool {
+        do {
+            history = try historyStore.apply(change, legacyDefaults: .standard)
+            historyError = nil
+            return true
+        } catch {
+            historyError = "Could not save local history. Existing history was not changed."
+            return false
+        }
     }
 
     private func scheduleRecordingTimeout(_ session: RecordingSession) {
@@ -529,13 +559,15 @@ final class AppModel: ObservableObject {
         let text = transcript.text
         updateDictationStats(finalText: text)
 
-        history.insert(text, at: 0)
-        if history.count > config.historySize {
-            history.removeLast(history.count - config.historySize)
+        latestHistoryID = nil
+        if snapshot.saveTranscriptHistory && config.saveTranscriptHistory {
+            let entry = HistoryEntry(text: text, original: transcript.original)
+            if updateHistory(.append(entry, limit: config.historySize)) { latestHistoryID = entry.id }
         }
+        let recovery = latestHistoryID == nil ? "Final text available in Latest Transcript." : "Final text saved in History."
 
         guard !isDisabled else {
-            lastError = "Flowy is disabled for the original app. Final text saved in History."
+            lastError = "Flowy is disabled for the original app. \(recovery)"
             onRecordingHUD?(.delivery(.failed))
             return
         }
@@ -548,13 +580,13 @@ final class AppModel: ObservableObject {
             lastError = "Inserted. Clipboard copy could not be confirmed."
         case .requested(let copied):
             lastError = "Insertion unconfirmed. Check the original field for partial text before pasting. " +
-                (copied ? "Final text copied." : "Final text saved in History.")
+                (copied ? "Final text copied." : recovery)
         case .copied:
             if config.outputMode != .clipboard {
                 lastError = "Final text copied only. Check the original field before pasting."
             }
         case .failed:
-            lastError = "Delivery could not be confirmed. Check the original field. Final text saved in History."
+            lastError = "Delivery could not be confirmed. Check the original field. \(recovery)"
         }
     }
 

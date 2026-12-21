@@ -95,24 +95,36 @@ struct SetupPresentation: View {
 
     let step: Step
     let onAction: (Action) -> Void
+    var contrastOverride: ColorSchemeContrast? = nil
 
     private typealias Space = FloweyDesign.Space
+    private typealias Instrument = FloweyDesign.Instrument
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var ink: Instrument { Instrument(scheme: scheme, contrast: contrastOverride ?? contrast) }
+    private var rule: some View { Rectangle().fill(ink.rule).frame(height: 1) }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.related) {
-                Image(systemName: "waveform").accessibilityHidden(true)
+                Image(systemName: "mic.fill").accessibilityHidden(true)
                 Text("Flowy").font(FloweyDesign.TypeStyle.heading)
                 Spacer(minLength: Space.inset)
                 Text("Step \(step.position) of 4 · \(step.name)")
                     .font(FloweyDesign.TypeStyle.compact)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.caption)
+                HStack(spacing: Space.tight) {
+                    ForEach(1...4, id: \.self) { index in
+                        ink.cell(activeFill: index == step.position ? .primary : nil)
+                            .frame(width: 12, height: 3)
+                    }
+                }
+                .accessibilityHidden(true)
             }
             .padding(.horizontal, Space.section)
             .padding(.vertical, Space.inset)
-            Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.inset) {
+                VStack(alignment: .leading, spacing: 16) {
                     content
                 }
                 .frame(maxWidth: 560, alignment: .leading)
@@ -121,50 +133,62 @@ struct SetupPresentation: View {
                 .frame(maxWidth: .infinity)
             }
             .id(step.position)
-            Divider()
+            rule
             footer
                 .padding(.horizontal, Space.section)
                 .padding(.vertical, Space.inset)
         }
-        .background(FloweyDesign.canvas)
+        .background(ink.paper)
     }
 
     @ViewBuilder
     private var content: some View {
         switch step {
         case .welcome:
-            heading("Welcome to Flowy", "Turn your voice into text on this Mac. No account required.")
-            detail("Choose what to allow", "Check access for your speech engine. Accessibility is optional.")
-            detail("Try your shortcut", "Practice without typing into another app, changing the clipboard or saving to history.")
-            detail("Come back anytime", "Choose Permissions & Setup from the Flowy microphone menu in the menu bar.")
+            heading("Welcome to Flowy", "Dictate on this Mac without an account.")
+            VStack(alignment: .leading, spacing: Space.related) {
+                Label("Example dictation", systemImage: "text.quote")
+                    .font(Instrument.label).foregroundStyle(ink.caption)
+                Text("Let’s meet tomorrow at noon.").font(Instrument.readout)
+            }
+            .padding(.vertical, Space.inset)
+            rule
+            detail("Access", "Choose permissions for your speech engine. Accessibility is optional.")
+            detail("Practice", "Try your shortcut without typing into another app, changing the clipboard or saving to history.")
+            detail("Return later", "Open Permissions & Setup from the microphone in the menu bar.")
         case let .access(backend, permissions, _, _):
             heading("Check access", "For \(backend). Return here after changing System Settings.")
             VStack(alignment: .leading, spacing: Space.related) {
                 ForEach(permissions) { permission in
-                    if permission.id != permissions.first?.id { Divider() }
+                    if permission.id != permissions.first?.id { rule }
                     permissionRow(permission)
                 }
             }
         case let .practice(shortcut, preview):
-            heading("Try it here", "Practice is optional. Nothing is pasted, copied or saved to history. Leaving this step clears the preview.")
-            shortcutDetail(shortcut)
-            Text("Keep this window active. Recording elsewhere is ordinary dictation.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            practiceControls(preview)
-            GroupBox {
-                VStack(alignment: .leading, spacing: Space.related) {
-                    FloweyDesign.SectionHeading(title: "Temporary preview")
+            VStack(alignment: .leading, spacing: Space.inset) {
+                Label("Temporary preview", systemImage: "lock")
+                    .font(Instrument.label).foregroundStyle(ink.caption)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: Space.tight) {
                     practiceStatus(preview)
                 }
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
-                .padding(Space.tight)
+                .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                rule
+                practiceControls(preview)
+                rule
             }
+            shortcutDetail(shortcut)
+            Text("Keep this window active. Recording elsewhere is ordinary dictation.")
+                .font(Instrument.text).fixedSize(horizontal: false, vertical: true)
+            Text("Practice is optional. Nothing is pasted, copied or saved to history. Leaving this step clears the preview.")
+                .foregroundStyle(ink.caption).fixedSize(horizontal: false, vertical: true)
         case let .finish(shortcut, delivery):
             heading("Dictate in another app", "Place the cursor in a text field where you want to write.")
+            rule
             shortcutDetail(shortcut)
-            detail("Where your words go", delivery)
-            detail("Find Flowy in the menu bar", "Click the microphone for Settings or Permissions & Setup. Flowy has no Dock icon.")
+            detail("Delivery", delivery)
+            rule
+            detail("Menu bar", "Click the microphone for Settings or Permissions & Setup. Flowy has no Dock icon.")
         }
     }
 
@@ -234,18 +258,25 @@ struct SetupPresentation: View {
         .fixedSize()
         .disabled(!control.enabled)
         .keyboardShortcut(control.shortcut)
+        .tint(control.prominent ? Instrument.action : nil)
     }
 
     private func heading(_ title: LocalizedStringKey, _ description: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: Space.tight) {
             Text(title).font(FloweyDesign.TypeStyle.title).accessibilityAddTraits(.isHeader)
-            Text(description).font(FloweyDesign.TypeStyle.body).foregroundStyle(.secondary)
+            Text(description).font(Instrument.text).foregroundStyle(ink.caption)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func detail(_ title: LocalizedStringKey, _ description: String) -> some View {
-        FloweyDesign.SectionHeading(title: title, detail: "\(description)")
+        HStack(alignment: .firstTextBaseline, spacing: Space.inset) {
+            Text(title).font(Instrument.label).foregroundStyle(ink.caption)
+                .frame(width: 96, alignment: .leading).accessibilityAddTraits(.isHeader)
+            Text(description).font(Instrument.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func shortcutDetail(_ shortcut: Shortcut) -> some View {
@@ -271,7 +302,7 @@ struct SetupPresentation: View {
                 }
             }
             HStack(alignment: .top, spacing: Space.related) {
-                Text(permission.explanation).foregroundStyle(.secondary)
+                Text(permission.explanation).foregroundStyle(ink.caption)
                 Spacer(minLength: 0)
                 if let control = permission.control {
                     button(control)
@@ -291,11 +322,10 @@ struct SetupPresentation: View {
 
     private func permissionStatus(_ status: PermissionStatus) -> some View {
         let warning = status == .denied || status == .restricted
-        return FloweyDesign.StatusLabel(
-            title: "\(status.rawValue)",
-            symbol: warning ? "exclamationmark.triangle" : (status == .allowed ? "checkmark.circle" : "circle"),
-            tone: warning ? .warning : (status == .allowed ? .success : .neutral)
-        )
+        let symbol = warning ? "exclamationmark.triangle" : (status == .allowed ? "checkmark.circle" : "circle")
+        return Label(status.rawValue, systemImage: symbol)
+            .font(Instrument.label)
+            .foregroundStyle(warning ? ink.warning : ink.caption)
     }
 
     @ViewBuilder
@@ -327,23 +357,31 @@ struct SetupPresentation: View {
     private func practiceStatus(_ preview: PracticePreview) -> some View {
         switch preview {
         case .ready:
-            Text("Try saying “Let’s meet tomorrow at noon.”").foregroundStyle(.secondary)
+            Text("Try saying “Let’s meet tomorrow at noon.”").font(Instrument.readout)
         case .starting:
-            FloweyDesign.SessionPill(status: .starting)
+            readout(.starting)
         case .listening:
-            FloweyDesign.SessionPill(status: .listening)
+            readout(.listening)
         case .transcribing:
-            FloweyDesign.SessionPill(status: .processing)
+            readout(.processing)
         case .waiting:
-            Text("Waiting for the current recording to finish…").foregroundStyle(.secondary)
+            Text("Waiting for the current recording to finish…").foregroundStyle(ink.caption)
         case let .result(transcript):
-            Text(transcript).font(FloweyDesign.TypeStyle.heading)
+            Text(transcript).font(Instrument.readout)
                 .fixedSize(horizontal: false, vertical: true)
         case let .failed(message):
-            FloweyDesign.StatusLabel(title: "\(message)", symbol: "exclamationmark.triangle", tone: .warning)
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(FloweyDesign.TypeStyle.heading).foregroundStyle(ink.warning)
+                .fixedSize(horizontal: false, vertical: true)
             Text("Go Back to check access, or change language or engine in Settings → Record.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ink.caption)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func readout(_ status: FloweyDesign.SessionStatus) -> some View {
+        Label(status.label, systemImage: status == .listening ? "mic.fill" : status.symbol)
+            .font(Instrument.readout)
+            .foregroundStyle(status == .listening ? ink.signal : Color.primary)
     }
 }

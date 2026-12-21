@@ -59,6 +59,9 @@ private struct Divider: View {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var shortcut: RegisteredShortcutState
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var ink: FloweyDesign.Instrument { .init(scheme: scheme, contrast: contrast) }
 
     @StateObject private var workspace: SettingsWorkspace
     private var draft: AppConfig {
@@ -70,7 +73,11 @@ struct SettingsView: View {
     @State private var testInput = ""
     @State private var bundleID = ""
     @State private var ruleMode: DictationMode = .message
-    @State private var hoveredHistory: Int? = nil
+    @State private var historyQuery = ""
+    @State private var reprocessMode: DictationMode = .message
+    @State private var reprocessed: (id: UUID, text: String)?
+    @State private var pendingHistoryDeletion: HistoryDeletion?
+    @State private var backupMessage = ""
     @State private var autosaveTask: Task<Void, Never>? = nil
     @StateObject private var ollamaManager = OllamaManager()
 
@@ -85,14 +92,25 @@ struct SettingsView: View {
 
     var body: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+            ink.paper.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 header
-                SettingsNavigation(selection: $tab)
-                Divider()
-                content
-                footer
+                GeometryReader { proxy in
+                    // Keep the minimum window's full editing width beside the rail.
+                    let rail = proxy.size.width >= 440 + SettingsNavigation.railWidth
+                    let layout = rail ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                    layout {
+                        SettingsNavigation(selection: $tab, rail: rail, signal: ink.signal)
+                            .frame(maxWidth: rail ? nil : .infinity)
+                            .background(G.fill)
+                            .overlay(alignment: rail ? .trailing : .bottom) {
+                                ink.rule.frame(width: rail ? 1 : nil, height: rail ? nil : 1)
+                            }
+                        content
+                    }
+                }
+                if !workspace.message.isEmpty || model.lastError != nil { footer }
             }
         }
         .onAppear {
@@ -120,7 +138,7 @@ struct SettingsView: View {
                 p.addCurve(to: .init(x: w, y: h * 0.5),
                            control1: .init(x: w * 0.65, y: h * 0.1),
                            control2: .init(x: w * 0.85, y: h * 0.9))
-                ctx.stroke(p, with: .color(G.teal),
+                ctx.stroke(p, with: .color(ink.signal),
                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             }
             .frame(width: 20, height: 11)
@@ -135,16 +153,15 @@ struct SettingsView: View {
             HStack(spacing: 5) {
                 Circle().fill(statusDot).frame(width: 5, height: 5)
                 Text(model.status.label)
-                    .font(.system(size: 11))
-                    .foregroundStyle(G.dim)
+                    .font(FloweyDesign.Instrument.label)
+                    .foregroundStyle(ink.caption)
             }
         }
         .padding(.leading, 82)
         .padding(.trailing, 18)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .background(G.fill)
-        .overlay(alignment: .bottom) { G.border.frame(height: 1) }
+        .overlay(alignment: .bottom) { ink.rule.frame(height: 1) }
     }
 
     // MARK: – Content
@@ -161,8 +178,8 @@ struct SettingsView: View {
                 }
             }
             .id(tab)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, FloweyDesign.Space.inset)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
@@ -239,7 +256,7 @@ struct SettingsView: View {
             }
             .padding(.bottom, 16)
 
-            glassCard {
+            settingsSection {
                 SettingsShortcutEditor(keys: $workspace.draft.hotkey, mode: $workspace.draft.hotkeyMode,
                                        effective: shortcut.effective)
 
@@ -315,12 +332,12 @@ struct SettingsView: View {
     private var captureTab: some View {
         VStack(alignment: .leading, spacing: 0) {
             tabTitle("Capture")
-            glassCard { SettingsCaptureOptions(draft: $workspace.draft) }
+            SettingsCaptureOptions(draft: $workspace.draft)
         }
     }
 
     private var statsSummary: some View {
-        glassCard {
+        settingsSection {
             HStack(spacing: 0) {
                 statCell("Words", formatCount(model.stats.totalWords))
                 statDivider
@@ -350,61 +367,95 @@ struct SettingsView: View {
         }
     }
 
+    private enum HistoryDeletion: Identifiable {
+        case entry(UUID), all
+
+        var id: String {
+            switch self {
+            case .entry(let id): return id.uuidString
+            case .all: return "all"
+            }
+        }
+    }
+
     private var historyTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
+        let matches = TranscriptHistory.matching(model.history, query: historyQuery)
+        return VStack(alignment: .leading, spacing: FloweyDesign.Space.related) {
+            HStack(alignment: .firstTextBaseline) {
                 tabTitle("History")
                 Spacer()
-                Button { model.clearHistory() } label: {
-                    Text("Clear").font(.system(size: 11))
-                }
-                .buttonStyle(NudgeBtn())
+                Button("Delete All…") { pendingHistoryDeletion = .all }
                 .disabled(model.history.isEmpty && model.lastTranscript == nil)
             }
+            if let historyError = model.historyError {
+                Text(historyError).foregroundStyle(ink.warning)
+            }
             LatestTranscriptRecovery(result: model.lastTranscript)
-            if model.history.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "text.bubble")
-                        .font(.system(size: 24)).foregroundStyle(G.border)
-                    Text("No transcriptions yet")
-                        .font(.system(size: 13)).foregroundStyle(G.faint)
-                }
-                .frame(maxWidth: .infinity, minHeight: 160)
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(model.history.enumerated()), id: \.offset) { idx, text in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(text)
-                                .font(.system(size: 12)).foregroundStyle(G.text)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button { TextOutput.copyToClipboard(text) } label: {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(hoveredHistory == idx ? G.dim : G.faint)
-                            }.buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(
-                            hoveredHistory == idx
-                                ? Color.white.opacity(0.07)
-                                : G.fill,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                hoveredHistory == idx ? G.border.opacity(2) : G.border,
-                                lineWidth: 1
-                            ))
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .onHover { isHovered in
-                            withAnimation(.easeInOut(duration: 0.12)) {
-                                hoveredHistory = isHovered ? idx : nil
-                            }
-                        }
-                    }
+                .font(.system(size: 16))
+                .padding(.bottom, FloweyDesign.Space.inset)
+            ink.rule.frame(height: 1)
+            Toggle("Save new transcripts to history", isOn: $workspace.draft.saveTranscriptHistory)
+                .padding(.top, FloweyDesign.Space.related)
+            Text("Only text is saved, not audio. Preserved transcripts stay until you delete them. New transcripts have a separate limit: \(model.config.historySize). Each save removes the oldest new transcripts over that limit. Turning saving off keeps existing entries.")
+                .font(.callout).foregroundStyle(ink.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Search saved transcripts", text: $historyQuery)
+                .textFieldStyle(.roundedBorder)
+                .padding(.top, FloweyDesign.Space.inset)
+            Picker("Reprocess mode", selection: $reprocessMode) {
+                ForEach(DictationMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue.capitalized).tag(mode)
                 }
             }
+            Text("Reprocess previews a local text edit using saved settings, without audio, translation, or an AI provider.")
+                .font(.callout).foregroundStyle(.secondary)
+            if matches.isEmpty {
+                Text(model.history.isEmpty ? "No saved transcripts." : "No matching transcripts.")
+                    .foregroundStyle(.secondary)
+            }
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(matches) { entry in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: entry.text).font(FloweyDesign.Instrument.text).textSelection(.enabled)
+                        Text(entry.isPreserved ? "Preserved" : "New")
+                            .font(FloweyDesign.TypeStyle.compact)
+                            .foregroundStyle(ink.caption)
+                        HStack {
+                            Button("Copy") { TextOutput.copyToClipboard(entry.text) }
+                            Button("Reprocess") {
+                                reprocessed = (entry.id, entry.reprocess(config: model.config, mode: reprocessMode))
+                            }
+                            Spacer()
+                            Button("Delete…") { pendingHistoryDeletion = .entry(entry.id) }
+                        }
+                        if let reprocessed, reprocessed.id == entry.id {
+                            Text("Local preview").font(.headline)
+                            Text(verbatim: reprocessed.text).textSelection(.enabled)
+                            Button("Copy Preview") { TextOutput.copyToClipboard(reprocessed.text) }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, FloweyDesign.Space.inset)
+                    .overlay(alignment: .top) { ink.rule.frame(height: 1) }
+                }
+            }
+        }
+        .alert(item: $pendingHistoryDeletion) { deletion in
+            Alert(
+                title: Text("Delete saved transcript data?"),
+                message: Text("This cannot be undone. Copies you made outside Flowy are not removed."),
+                primaryButton: .destructive(Text("Delete")) {
+                    switch deletion {
+                    case .entry(let id):
+                        model.deleteHistoryEntry(id)
+                        if reprocessed?.id == id { reprocessed = nil }
+                    case .all:
+                        model.clearHistory()
+                        reprocessed = nil
+                    }
+                },
+                secondaryButton: .cancel()
+            )
         }
     }
 
@@ -412,7 +463,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             tabTitle("AI")
 
-            glassCard {
+            settingsSection {
                 row("Polish with local model") {
                     Toggle("", isOn: $workspace.draft.ollamaEnabled).labelsHidden().tint(G.teal)
                 }
@@ -527,7 +578,7 @@ struct SettingsView: View {
             .padding(.bottom, 12)
             Text(permissionSummary).foregroundStyle(.secondary)
                 .padding(.bottom, 20)
-            glassCard {
+            settingsSection {
                 row("Launch at login") {
                     Toggle("", isOn: $workspace.draft.autostart).labelsHidden().tint(G.teal)
                 }
@@ -577,6 +628,48 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
             }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Settings Backup").font(.headline)
+                Text("Backups include preferences, vocabulary, and prompts, but no history or audio. Keep them private.")
+                    .font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Button("Export Saved Settings…") { exportBackup() }
+                    Button("Restore Settings…") { restoreBackup() }
+                }
+                if !backupMessage.isEmpty { Text(backupMessage).font(.callout) }
+            }
+            .padding(.top, 20)
+        }
+    }
+
+    private func exportBackup() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Flowy Settings.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try ConfigBackup.write(model.config, to: url)
+            backupMessage = "Saved settings exported."
+        } catch {
+            backupMessage = "Could not export settings. Choose a new file name."
+        }
+    }
+
+    private func restoreBackup() {
+        let panel = NSOpenPanel()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let confirmation = NSAlert()
+        confirmation.alertStyle = .warning
+        confirmation.messageText = "Replace saved settings?"
+        confirmation.informativeText = "Restoring replaces preferences and unsaved edits, not history. Optional processors remain off. Launch at login is unchanged."
+        confirmation.addButton(withTitle: "Cancel")
+        confirmation.addButton(withTitle: "Restore")
+        guard confirmation.runModal() == .alertSecondButtonReturn else { return }
+        autosaveTask?.cancel()
+        do {
+            try workspace.restoreBackup(from: url) { try model.saveConfig($0, preloadRecognition: false) }
+            backupMessage = "Settings restored. History was not changed."
+        } catch {
+            backupMessage = "Could not restore settings. Saved settings and history were not changed."
         }
     }
 
@@ -602,20 +695,18 @@ struct SettingsView: View {
 
     private func tabTitle(_ s: String) -> some View {
         Text(s)
-            .font(.system(size: 15, weight: .semibold))
+            .font(FloweyDesign.Instrument.readout)
             .accessibilityAddTraits(.isHeader)
             .foregroundStyle(G.text)
             .padding(.bottom, 14)
     }
 
     @ViewBuilder
-    private func glassCard<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    private func settingsSection<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
-        .background(G.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(G.border, lineWidth: 1))
+        .overlay(alignment: .top) { ink.rule.frame(height: 1) }
     }
 
     private func row<C: View>(_ label: String, @ViewBuilder control: () -> C) -> some View {
@@ -726,9 +817,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(G.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(G.border, lineWidth: 1))
+        .overlay(alignment: .top) { ink.rule.frame(height: 1) }
     }
 
     private func modelPullLabel(_ state: ModelPullState) -> String {

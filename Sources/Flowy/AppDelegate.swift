@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let model = AppModel()
     private var statusItem: NSStatusItem?
     private var settingsController: SettingsWindowController?
+    private lazy var localWorkspace = LocalWorkspaceWindow { [weak self] in self?.model.captureAvailable == true }
     private var overlayController: OverlayWindowController?
     private var hotkeyMonitor: HotkeyMonitor?
     private let registeredShortcut = RegisteredShortcutState()
@@ -45,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         overlayController = OverlayWindowController()
         buildStatusItem()
 
+        model.onWillBeginCapture = { [weak self] in
+            self?.localWorkspace.pauseMeeting()
+        }
         model.onStatusChanged = { [weak self] status in
             guard let self else { return }
             self.onboardingController?.setup.statusChanged(status)
@@ -100,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        localWorkspace.close()
         hotkeyMonitor?.stop()
     }
 
@@ -224,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Transcribe File or Meeting…", action: #selector(openLocalWorkspace), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Permissions & Setup…", action: #selector(resumeSetup), keyEquivalent: ""))
         let startItem = NSMenuItem(title: "Start Recording", action: #selector(startRecording), keyEquivalent: "")
         let stopItem = NSMenuItem(title: "Stop Recording", action: #selector(stopRecording), keyEquivalent: "")
@@ -385,6 +391,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func openSettings() {
         onboardingController?.close()
         settingsController?.show()
+    }
+
+    @objc private func openLocalWorkspace() {
+        localWorkspace.show()
     }
 
     @objc private func startRecording() {

@@ -11,6 +11,17 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 
     var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .record: return "mic"
+        case .dictionary: return "book"
+        case .history: return "clock"
+        case .capture: return "waveform"
+        case .ai: return "cpu"
+        case .system: return "gearshape"
+        }
+    }
+
     var group: Group {
         switch self {
         case .record, .dictionary, .history: return .daily
@@ -21,27 +32,72 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 struct SettingsNavigation: View {
     @Binding var selection: SettingsPage
+    var rail = false
+    var signal = Color.accentColor
+    static let railWidth: CGFloat = 140
 
     var group: Binding<SettingsPage.Group> {
         Binding(get: { selection.group }, set: { if $0 != selection.group { selection = $0.firstPage } })
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: FloweyDesign.Space.section) { groupPicker; pagePicker }
-                .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: FloweyDesign.Space.related) { groupPicker; pagePicker }
+        if rail {
+            destinations
+                .frame(width: Self.railWidth)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Preferences page")
+                .accessibilityValue("\(selection.group.rawValue), \(selection.rawValue)")
+        } else {
+            HStack(spacing: FloweyDesign.Space.inset) {
+                groupPicker.fixedSize()
+                pagePicker
+            }
+            .padding(.horizontal, FloweyDesign.Space.inset)
+            .padding(.vertical, FloweyDesign.Space.related)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, FloweyDesign.Space.section)
-        .padding(.vertical, FloweyDesign.Space.inset)
+    }
+
+    private var destinations: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: FloweyDesign.Space.section) {
+                ForEach(SettingsPage.Group.allCases) { section in
+                    VStack(alignment: .leading, spacing: FloweyDesign.Space.tight) {
+                        Text(section.rawValue)
+                            .font(FloweyDesign.TypeStyle.compact)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, FloweyDesign.Space.related)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(SettingsPage.allCases.filter { $0.group == section }) { page in
+                            let selected = page == selection
+                            Button { selection = page } label: {
+                                HStack(spacing: FloweyDesign.Space.related) {
+                                    Image(systemName: page.symbol).frame(width: 18).accessibilityHidden(true)
+                                    Text(page.rawValue)
+                                }
+                                .font(FloweyDesign.Instrument.text.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, FloweyDesign.Space.related)
+                                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                                .foregroundStyle(selected ? signal : Color.primary)
+                                .background(selected ? signal.opacity(0.12) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, FloweyDesign.Space.related)
+            .padding(.vertical, FloweyDesign.Space.inset)
+        }
     }
 
     private var groupPicker: some View {
         Picker("Preferences group", selection: group) {
             ForEach(SettingsPage.Group.allCases) { Text($0.rawValue).tag($0) }
         }
-        .pickerStyle(.segmented)
+        .pickerStyle(.menu)
         .labelsHidden()
     }
 

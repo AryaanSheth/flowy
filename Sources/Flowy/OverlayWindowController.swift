@@ -119,26 +119,66 @@ private final class OverlayModel: ObservableObject {
 private struct OverlayPill: View {
     let state: RecordingHUD
     @ObservedObject var model: OverlayModel
-    @Environment(\.colorSchemeContrast) private var contrast
+    var contrastOverride: ColorSchemeContrast? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private typealias Instrument = FloweyDesign.Instrument
+    private var contrast: ColorSchemeContrast { contrastOverride ?? systemContrast }
+    private var ink: Instrument { Instrument(scheme: scheme, contrast: contrast) }
 
     var body: some View {
-        if let detail = state.detail {
-            VStack(spacing: FloweyDesign.Space.tight) {
-                FloweyDesign.StatusLabel(title: state.title, symbol: state.status.symbol, tone: state.status.tone)
-                Text(detail)
-                    .font(FloweyDesign.TypeStyle.detail)
-                    .multilineTextAlignment(.center)
+        Group {
+            if let detail = state.detail {
+                surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous)) {
+                    VStack(alignment: .leading, spacing: FloweyDesign.Space.tight) {
+                        Label(state.title, systemImage: state.status.symbol)
+                            .font(Instrument.label)
+                            .foregroundStyle(state.status == .failed ? ink.warning : Color.primary)
+                        Text(detail)
+                            .font(FloweyDesign.TypeStyle.body)
+                            .foregroundStyle(ink.caption)
+                    }
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(FloweyDesign.Space.inset)
+                }
+            } else {
+                surface(in: Capsule(style: .circular)) {
+                    HStack(spacing: FloweyDesign.Space.related) {
+                        if state == .listening && !reduceMotion {
+                            meter.accessibilityHidden(true)
+                        } else {
+                            Image(systemName: state == .listening ? "mic.fill" : state.status.symbol)
+                                .foregroundStyle(state == .listening ? ink.signal : ink.caption)
+                                .accessibilityHidden(true)
+                        }
+                        Text(state.title)
+                    }
+                    .font(Instrument.label)
+                    .padding(.horizontal, FloweyDesign.Space.inset)
+                    .frame(minHeight: 34)
+                }
             }
-            .padding(FloweyDesign.Space.related)
-            .background(FloweyDesign.canvas, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func surface<S: InsettableShape, Content: View>(in shape: S, content: () -> Content) -> some View {
+        content()
+            .background(ink.paper, in: shape)
             .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(contrast == .increased ? Color.primary : Color(nsColor: .separatorColor))
+                shape.strokeBorder(ink.rule, lineWidth: contrast == .increased ? 2 : 1)
             }
-            .accessibilityElement(children: .combine)
-        } else {
-            FloweyDesign.SessionPill(status: state.status, level: model.level)
+    }
+
+    private var meter: some View {
+        let level = model.level.isFinite ? min(max(model.level, 0), 1) : 0
+        return HStack(spacing: 2) {
+            ForEach(0..<8) { index in
+                ink.cell(activeFill: Double(index) < level * 8 ? ink.signal : nil)
+                    .frame(width: 3, height: 12)
+            }
         }
     }
 }

@@ -46,6 +46,24 @@ final class SettingsWorkspace: ObservableObject {
         return commit(draft)
     }
 
+    func restoreBackup(from url: URL, persistBackup: (AppConfig) throws -> Void) throws {
+        guard current() == saved else { throw BackupConflict.changedElsewhere }
+        let imported = try ConfigBackup.read(from: url)
+        var next = imported
+        // Restoring preferences is not consent to enable providers or login items.
+        next.autostart = saved.autostart
+        next.ollamaEnabled = false
+        next.translationEnabled = false
+        try persistBackup(next)
+        discardAndReload()
+    }
+
+    private enum BackupConflict: LocalizedError {
+        case changedElsewhere
+
+        var errorDescription: String? { "Settings changed elsewhere. Reload before restoring a backup." }
+    }
+
     private func commit(_ value: AppConfig) -> Bool {
         guard current() == saved else {
             message = "Settings changed elsewhere. Reload saved settings before editing again."

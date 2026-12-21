@@ -538,7 +538,7 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3v13M5 16l7 7 7-7"/></svg>
         Download .dmg
       </a>
-      <a class="hero-install" href="#install">Not notarized · First-open instructions →</a>
+      <a class="hero-install" href="#install">First-open instructions →</a>
     </div>
 
     <p class="hero-reqs">macOS 13 Ventura or later · Apple Silicon · Optional Whisper model download</p>
@@ -596,8 +596,7 @@
       <li class="feat-item">
         <span class="feat-name">Push-to-talk</span>
         <span class="feat-desc">
-          Hold any global hotkey, speak from any app — email, code editor, browser, terminal.
-          By default, Flowy copies the final text when you release the hotkey. With Accessibility access, it can also type into the focused field or stream words as you speak.
+          Hold your hotkey to dictate and release to finish. Flowy copies the text by default and tries to type it into the focused field with Accessibility access. Optional live streaming uses the Apple engine.
           <span class="feat-tag">stable in 1.0</span>
         </span>
       </li>
@@ -617,7 +616,7 @@
       <li class="feat-item">
         <span class="feat-name">Guided setup</span>
         <span class="feat-desc">
-          Microphone is needed to dictate. Speech permission applies to Apple recognition; Accessibility is optional for typing into other apps.
+          Dictation needs Microphone access. The Apple engine also needs Speech Recognition access. Accessibility is optional for typing into other apps.
         </span>
       </li>
       <li class="feat-item">
@@ -657,24 +656,23 @@
       <li class="step">
         <div class="step-num" aria-hidden="true">02</div>
         <h3>Open it</h3>
-        <p>If macOS says Flowy cannot be opened because Apple cannot check it for malicious software, use the one-time approval below.</p>
+        <p>If macOS says it cannot verify Flowy, check that you downloaded it from the Flowy release page.</p>
         <div class="step-callout">
-          <strong>Control-click Flowy.app → Open → Open</strong><br>
-          If blocked, open System Settings → Privacy &amp; Security and choose <strong>Open Anyway</strong> for Flowy.
+          In System Settings → Privacy &amp; Security, choose <strong>Open Anyway</strong> for Flowy only if macOS offers it and you trust the download.
         </div>
       </li>
 
       <li class="step">
         <div class="step-num" aria-hidden="true">03</div>
         <h3>Grant permissions</h3>
-        <p>Allow Microphone to dictate. Apple recognition may request Speech Recognition access. Accessibility is optional and enables direct typing. Without it, paste from the clipboard.</p>
+        <p>Allow Microphone to dictate and Speech Recognition if you use the Apple engine. Accessibility enables direct typing. Without it, paste from the clipboard.</p>
         <span class="step-badge">grant only what you use</span>
       </li>
 
       <li class="step">
         <div class="step-num" aria-hidden="true">04</div>
-        <h3>Speak anywhere</h3>
-        <p>Click in a text field. Hold your hotkey, speak, then release for the final text. Live streaming is optional.</p>
+        <h3>Dictate</h3>
+        <p>Click in a text field. Hold your hotkey, speak, then release for the final text.</p>
         <span class="step-badge">⌥ Space</span>
       </li>
 
@@ -719,9 +717,9 @@
       </a>
       <a href="releases/1.2.1.html"
          class="cta-secondary">
-        View release notes ↗
+        View v1.2.1 release notes ↗
       </a>
-      <a href="#install" class="cta-secondary">Not notarized · First-open instructions →</a>
+      <a href="#install" class="cta-secondary">First-open instructions →</a>
     </div>
 
     <span class="cta-note">

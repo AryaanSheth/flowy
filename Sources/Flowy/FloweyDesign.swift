@@ -20,6 +20,48 @@ enum FloweyDesign {
     static let canvas = Color(nsColor: .windowBackgroundColor)
     private static let surface = Color(nsColor: .controlBackgroundColor)
 
+    // Scoped to Setup and the passive recording display.
+    struct Instrument {
+        let scheme: ColorScheme
+        let contrast: ColorSchemeContrast
+
+        private var dark: Bool { scheme == .dark }
+        var paper: Color {
+            dark ? Color(red: 0.135, green: 0.135, blue: 0.125)
+                 : Color(red: 0.975, green: 0.968, blue: 0.945)
+        }
+        var caption: Color {
+            contrast == .increased ? .primary : Color.primary.opacity(dark ? 0.78 : 0.70)
+        }
+        var rule: Color {
+            contrast == .increased ? .primary : Color.primary.opacity(dark ? 0.32 : 0.22)
+        }
+
+        @ViewBuilder
+        func cell(activeFill: Color?) -> some View {
+            if let activeFill {
+                Capsule().fill(activeFill)
+            } else if contrast == .increased {
+                Capsule().strokeBorder(rule, lineWidth: 1)
+            } else {
+                Capsule().fill(rule)
+            }
+        }
+
+        static let action = Color(red: 0.02, green: 0.39, blue: 0.25)
+        var signal: Color {
+            dark ? Color(red: 0.42, green: 0.88, blue: 0.66)
+                 : Self.action
+        }
+        var warning: Color {
+            dark ? Color(red: 1, green: 0.73, blue: 0.45)
+                 : Color(red: 0.59, green: 0.25, blue: 0.04)
+        }
+        static let readout = Font.system(size: 23, weight: .medium)
+        static let label = Font.system(size: 13, weight: .semibold)
+        static let text = Font.system(size: 14)
+    }
+
     enum Tone {
         case neutral, active, success, warning
 
