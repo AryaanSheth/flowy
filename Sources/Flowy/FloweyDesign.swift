@@ -27,14 +27,16 @@ enum FloweyDesign {
 
         private var dark: Bool { scheme == .dark }
         var paper: Color {
-            dark ? Color(red: 0.135, green: 0.135, blue: 0.125)
-                 : Color(red: 0.975, green: 0.968, blue: 0.945)
+            dark ? Color(red: 0.079, green: 0.086, blue: 0.101)
+                 : Color(red: 0.965, green: 0.974, blue: 0.99)
         }
         var caption: Color {
-            contrast == .increased ? .primary : Color.primary.opacity(dark ? 0.78 : 0.70)
+            contrast == .increased ? .primary : dark
+                ? Color(red: 0.75, green: 0.81, blue: 0.89)
+                : Color(red: 0.24, green: 0.31, blue: 0.4)
         }
         var rule: Color {
-            contrast == .increased ? .primary : Color.primary.opacity(dark ? 0.32 : 0.22)
+            contrast == .increased ? .primary : caption.opacity(0.28)
         }
 
         @ViewBuilder
@@ -48,10 +50,11 @@ enum FloweyDesign {
             }
         }
 
-        static let action = Color(red: 0.02, green: 0.39, blue: 0.25)
+        static let action = Color(red: 0.01, green: 0.38, blue: 0.41)
+        static let turquoise = Color(red: 0.36, green: 0.96, blue: 0.85)
+        static let blue = Color(red: 0.32, green: 0.65, blue: 1)
         var signal: Color {
-            dark ? Color(red: 0.42, green: 0.88, blue: 0.66)
-                 : Self.action
+            dark ? Self.turquoise : Self.action
         }
         var warning: Color {
             dark ? Color(red: 1, green: 0.73, blue: 0.45)

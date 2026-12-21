@@ -96,6 +96,7 @@ struct SetupPresentation: View {
     let step: Step
     let onAction: (Action) -> Void
     var contrastOverride: ColorSchemeContrast? = nil
+    var microphoneCheck: String? = nil
 
     private typealias Space = FloweyDesign.Space
     private typealias Instrument = FloweyDesign.Instrument
@@ -106,9 +107,65 @@ struct SetupPresentation: View {
     private var rule: some View { Rectangle().fill(ink.rule).frame(height: 1) }
 
     var body: some View {
+        if case .welcome = step {
+            welcome
+                .environment(\.colorScheme, .dark)
+        } else {
+            guidedSteps
+        }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 0) {
+            FloweyDesign.TidalWave()
+                .frame(minHeight: 120, maxHeight: 280)
+            Text("Welcome to Flowy")
+                .font(.system(size: 36, weight: .bold))
+                .foregroundStyle(.white)
+                .tracking(-1)
+                .accessibilityAddTraits(.isHeader)
+            Text("Speak naturally. Flowy turns your words\ninto text on your Mac.")
+                .font(.system(size: 17))
+                .foregroundStyle(Instrument(scheme: .dark, contrast: contrastOverride ?? contrast).caption)
+                .lineSpacing(3)
+                .padding(.top, 14)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                primaryControl.activate(onAction)
+            } label: {
+                HStack(spacing: 12) {
+                    Text(primaryControl.title)
+                    Image(systemName: "arrow.right").accessibilityHidden(true)
+                }
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.black)
+                .frame(width: 204, height: 46)
+                .background(Instrument.turquoise, in: RoundedRectangle(cornerRadius: 13))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.defaultAction)
+            .padding(.top, 32)
+            Button(laterControl.title) { laterControl.activate(onAction) }
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.plain)
+                .font(.system(size: 14, weight: .medium))
+                .padding(.vertical, 16)
+            Spacer(minLength: 20)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Instrument(scheme: .dark, contrast: contrastOverride ?? contrast).paper)
+        .clipped()
+    }
+
+    private var guidedSteps: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.related) {
-                Image(systemName: "mic.fill").accessibilityHidden(true)
+                FloweyDesign.Wave(level: 0.95)
+                    .stroke(ink.signal, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .frame(width: 30, height: 18)
+                    .accessibilityHidden(true)
                 Text("Flowy").font(FloweyDesign.TypeStyle.heading)
                 Spacer(minLength: Space.inset)
                 Text("Step \(step.position) of 4 · \(step.name)")
@@ -116,7 +173,7 @@ struct SetupPresentation: View {
                     .foregroundStyle(ink.caption)
                 HStack(spacing: Space.tight) {
                     ForEach(1...4, id: \.self) { index in
-                        ink.cell(activeFill: index == step.position ? .primary : nil)
+                        ink.cell(activeFill: index == step.position ? ink.signal : nil)
                             .frame(width: 12, height: 3)
                     }
                 }
@@ -146,17 +203,7 @@ struct SetupPresentation: View {
     private var content: some View {
         switch step {
         case .welcome:
-            heading("Welcome to Flowy", "Dictate on this Mac without an account.")
-            VStack(alignment: .leading, spacing: Space.related) {
-                Label("Example dictation", systemImage: "text.quote")
-                    .font(Instrument.label).foregroundStyle(ink.caption)
-                Text("Let’s meet tomorrow at noon.").font(Instrument.readout)
-            }
-            .padding(.vertical, Space.inset)
-            rule
-            detail("Access", "Choose permissions for your speech engine. Accessibility is optional.")
-            detail("Practice", "Try your shortcut without typing into another app, changing the clipboard or saving to history.")
-            detail("Return later", "Open Permissions & Setup from the microphone in the menu bar.")
+            EmptyView()
         case let .access(backend, permissions, _, _):
             heading("Check access", "For \(backend). Return here after changing System Settings.")
             VStack(alignment: .leading, spacing: Space.related) {
@@ -176,7 +223,13 @@ struct SetupPresentation: View {
                 .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
                 rule
                 practiceControls(preview)
-                rule
+                if let microphoneCheck {
+                    Label(microphoneCheck, systemImage: "mic")
+                        .font(.callout)
+                        .foregroundStyle(ink.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Microphone check: \(microphoneCheck)")
+                }
             }
             shortcutDetail(shortcut)
             Text("Keep this window active. Recording elsewhere is ordinary dictation.")
@@ -326,7 +379,7 @@ struct SetupPresentation: View {
         let symbol = warning ? "exclamationmark.triangle" : (status == .allowed ? "checkmark.circle" : "circle")
         return Label(status.rawValue, systemImage: symbol)
             .font(Instrument.label)
-            .foregroundStyle(warning ? ink.warning : ink.caption)
+            .foregroundStyle(warning ? ink.warning : status == .allowed ? ink.signal : ink.caption)
     }
 
     @ViewBuilder

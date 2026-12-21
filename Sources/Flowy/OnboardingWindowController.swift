@@ -19,6 +19,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         window.title = "Flowy Setup"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(FloweyDesign.Instrument(scheme: .dark, contrast: .standard).paper)
         window.contentMinSize = NSSize(width: 480, height: 460)
         window.center()
         window.isReleasedWhenClosed = false

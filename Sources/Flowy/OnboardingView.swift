@@ -69,27 +69,12 @@ struct OnboardingSurface: View {
     let complete: () -> Void
 
     var presentation: SetupPresentation {
-        SetupPresentation(step: setup.step(shortcut: effectiveShortcut, delivery: delivery)) {
+        SetupPresentation(step: setup.step(shortcut: effectiveShortcut, delivery: delivery), onAction: {
             setup.handle($0, close: close, complete: complete)
-        }
+        }, microphoneCheck: setup.microphoneEvidence.description)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            presentation
-            if setup.phase == .practice {
-                Divider()
-                HStack(alignment: .firstTextBaseline, spacing: FloweyDesign.Space.related) {
-                    Text("Microphone check").font(.callout.bold())
-                    Text(setup.microphoneEvidence.description).font(.callout).foregroundStyle(.secondary)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, FloweyDesign.Space.section)
-                .padding(.vertical, FloweyDesign.Space.related)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .background(FloweyDesign.canvas)
+        presentation
     }
 }
