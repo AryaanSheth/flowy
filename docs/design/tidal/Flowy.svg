@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 800" width="1000" height="800" role="img" aria-labelledby="title description">
+  <title id="title">Flowy — Tidal Signal</title>
+  <desc id="description">Welcome to Flowy. A single luminous sheet of teal water folds into a sound wave. Below, a compact recording indicator repeats the shape at microphone scale.</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; fill: #effffc }
+      .quiet { fill: #acc7c6 }
+      .label { font-size: 13px; letter-spacing: 2.4px; font-weight: 500 }
+      .strong { font-weight: 600 }
+      .line { fill: none; stroke-linecap: round; stroke-linejoin: round }
+    </style>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#092326"/><stop offset=".63" stop-color="#06171b"/><stop offset="1" stop-color="#071619"/>
+    </linearGradient>
+    <linearGradient id="tide" x1="0" x2="1" y1=".2" y2=".5">
+      <stop stop-color="#087f88"/><stop offset=".2" stop-color="#2fd7c5"/><stop offset=".46" stop-color="#9affec"/><stop offset=".7" stop-color="#36c4d4"/><stop offset="1" stop-color="#0b686f"/>
+    </linearGradient>
+    <linearGradient id="veil" x2=".2" y2="1">
+      <stop stop-color="#5df2d4" stop-opacity=".95"/><stop offset=".45" stop-color="#00a6a8" stop-opacity=".5"/><stop offset="1" stop-color="#01565c" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="bloom">
+      <stop stop-color="#078f8b" stop-opacity=".6"/><stop offset="1" stop-color="#05636e" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="3" seed="29" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <clipPath id="screen"><rect x="164" y="44" width="672" height="594" rx="26"/></clipPath>
+    <path id="crest" d="M130 230 C243 122 306 362 416 194 S555 104 604 214 S732 282 872 131"/>
+    <path id="curl" d="M130 183 C272 340 342 100 448 199 S596 333 686 175 S816 190 882 217"/>
+    <g id="filaments" fill="none" stroke="url(#tide)" stroke-width=".75">
+      <use href="#crest"/><use href="#crest" y="3"/><use href="#crest" y="6"/><use href="#crest" y="9"/>
+    </g>
+    <path id="meter" d="M0 0 C10 0 10 -4 14 -4 S19 4 22 4 S26 -8 30 -8 S35 10 38 10 S43 -12 47 -12 S51 7 55 7 S60 -4 63 -4 S66 2 70 2 S74 0 80 0"/>
+  </defs>
+  <rect width="1000" height="800" fill="#030d10"/>
+  <g clip-path="url(#screen)">
+    <rect x="164" y="44" width="672" height="594" fill="url(#sea)"/>
+    <ellipse cx="480" cy="200" rx="440" ry="180" fill="url(#bloom)"/>
+    <use href="#crest" stroke="#22f5ce" stroke-width="18" fill="none" opacity=".58" filter="url(#blur)"/>
+    <path d="M130 230 C243 122 306 362 416 194 S555 104 604 214 S732 282 872 131
+             C765 320 625 310 546 195 S403 329 309 255 S212 249 130 254Z" fill="url(#veil)"/>
+    <path d="M130 183 C272 340 342 100 448 199 S596 333 686 175 S816 190 882 217
+             C767 123 734 260 633 287 S456 178 375 208 S232 321 130 190Z" fill="url(#veil)" opacity=".66"/>
+    <g opacity=".45">
+      <use href="#filaments"/><use href="#filaments" transform="translate(0 26) scale(1 .91)"/>
+      <use href="#filaments" transform="translate(0 55) scale(1 .81)"/>
+      <use href="#filaments" transform="translate(0 86) scale(1 .7)"/>
+      <use href="#filaments" transform="translate(0 120) scale(1 .58)"/>
+      <use href="#filaments" transform="translate(0 158) scale(1 .44)"/>
+    </g>
+    <use href="#curl" fill="none" stroke="url(#tide)" stroke-width="1.3" opacity=".94"/>
+    <use href="#crest" fill="none" stroke="url(#tide)" stroke-width="2"/>
+    <rect x="164" y="44" width="672" height="594" filter="url(#grain)" opacity=".105" style="mix-blend-mode:screen"/>
+  </g>
+  <rect x="164" y="44" width="672" height="594" rx="26" fill="none" stroke="#b2f6ee" stroke-opacity=".16"/>
+  <g text-anchor="middle">
+    <text x="500" y="370" font-size="46" class="strong" letter-spacing="-1.9">Welcome to Flowy</text>
+    <text x="500" y="416" font-size="21" class="quiet">Speak naturally. Flowy turns your words</text>
+    <text x="500" y="445" font-size="21" class="quiet">into text on your Mac.</text>
+    <rect x="378" y="490" width="244" height="54" rx="15" fill="#70f0d7"/>
+    <text x="488" y="524" class="strong" font-size="19" style="fill:#052524">Get Started</text>
+    <path d="M555 517h15m-6-6 6 6-6 6" class="line" stroke="#052524" stroke-width="2"/>
+    <text x="500" y="581" font-size="17" class="quiet">Set Up Later</text>
+  </g>
+  <g transform="translate(320 693)">
+    <rect width="360" height="54" rx="27" fill="#0c2327" stroke="#34575a"/>
+    <g class="line" stroke="#77f0d8" stroke-width="1.8">
+      <rect x="25" y="15" width="10" height="17" rx="5"/>
+      <path d="M21 26a9 9 0 0 0 18 0M30 35v5"/>
+    </g>
+    <text x="52" y="33" font-size="17" class="strong">Listening</text>
+    <use href="#meter" transform="translate(148 28) scale(1.12 1.4)" class="line" stroke="#70f0d7" stroke-width="1.8"/>
+    <text x="253" y="33" class="quiet" font-size="16" style="font-variant-numeric:tabular-nums">0:12</text>
+    <circle cx="331" cy="27" r="16" fill="#204044"/>
+    <rect x="325" y="21" width="12" height="12" rx="3" fill="#effffc"/>
+  </g>
+</svg>
