@@ -18,6 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var menuLastWPMItem: NSMenuItem?
     private var menuErrorItem: NSMenuItem?
     private var startRecordingItem: NSMenuItem?
+    private var reviewRecordingItem: NSMenuItem?
+    private var reviewStopItem: NSMenuItem?
+    private let recordingInbox = CLIRecordingRequest.Inbox()
+    private let stopInbox = CLIRecordingRequest.Inbox(expectedName: CLIRecordingRequest.stopName)
+    private weak var cliRecording: RecordingSession?
     private var stopRecordingItem: NSMenuItem?
     private var cancelRecordingItem: NSMenuItem?
     private var checkForUpdatesItem: NSMenuItem?
@@ -47,10 +52,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         buildStatusItem()
 
         model.onWillBeginCapture = { [weak self] in
+            self?.recordingInbox.invalidate()
+            self?.stopInbox.invalidate()
+            self?.cliRecording = nil
             self?.localWorkspace.pauseMeeting()
         }
         model.onStatusChanged = { [weak self] status in
             guard let self else { return }
+            if status != .recording {
+                self.stopInbox.invalidate()
+                self.cliRecording = nil
+            }
             self.onboardingController?.setup.statusChanged(status)
             self.hotkeyMonitor?.statusChanged(status)
             if status == .idle && self.hotkeyUpdatePending { self.installHotkey() }
@@ -74,9 +86,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         model.onConfigChanged = { [weak self] _ in
             guard let self else { return }
+            self.recordingInbox.invalidate()
             self.applyStatus(self.model.status)
         }
 
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(receiveRecordingRequest(_:)),
+            name: CLIRecordingRequest.name, object: nil, suspensionBehavior: .drop
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(receiveStopRequest(_:)),
+            name: CLIRecordingRequest.stopName, object: nil, suspensionBehavior: .drop
+        )
         setupTranslation()
 
         // Defer hotkey installation to the next run loop cycle.
@@ -104,8 +125,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self, name: CLIRecordingRequest.name, object: nil)
+        DistributedNotificationCenter.default().removeObserver(self, name: CLIRecordingRequest.stopName, object: nil)
+        recordingInbox.invalidate()
+        stopInbox.invalidate()
         localWorkspace.close()
         hotkeyMonitor?.stop()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        recordingInbox.invalidate()
+        stopInbox.invalidate()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -154,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static let flushSettings = Notification.Name("FlowyFlushSettings")
 
     private func showOnboarding(at phase: SetupSession.Phase) {
+        recordingInbox.invalidate()
         model.refreshPermissions()
         if let onboardingController {
             onboardingController.show()
@@ -240,6 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let cancelItem = NSMenuItem(title: "Cancel Recording", action: #selector(cancelRecording), keyEquivalent: "")
         cancelRecordingItem = cancelItem
         menu.addItem(cancelItem)
+        let review = NSMenuItem(title: "Review CLI Recording…", action: #selector(reviewRecording), keyEquivalent: "")
+        reviewRecordingItem = review
+        menu.addItem(review)
+        let reviewStop = NSMenuItem(title: "Review CLI Stop…", action: #selector(reviewStopRecording), keyEquivalent: "")
+        reviewStopItem = reviewStop
+        menu.addItem(reviewStop)
         if let autoUpdater, autoUpdater.isAvailable {
             menu.addItem(.separator())
             let updateItem = NSMenuItem(title: "Check for Updates...", action: #selector(checkForUpdates), keyEquivalent: "")
@@ -314,6 +351,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem === reviewRecordingItem { return recordingInbox.available && canReviewRecording }
+        if menuItem === reviewStopItem { return stopInbox.available && canReviewStop }
         if menuItem === startRecordingItem { return model.status == .idle && onboardingController?.isKey != true }
         if menuItem === stopRecordingItem { return model.status == .recording }
         if menuItem === cancelRecordingItem { return model.status != .idle }
@@ -394,7 +433,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func openLocalWorkspace() {
+        recordingInbox.invalidate()
         localWorkspace.show()
+    }
+
+    private var canReviewRecording: Bool {
+        !allowQuit && !NSApp.isActive && NSApp.modalWindow == nil && onboardingController == nil &&
+        model.captureAvailable && UserDefaults.standard.bool(forKey: Self.setupCompletedKey)
+    }
+
+    @objc private func receiveRecordingRequest(_ note: Notification) {
+        recordingInbox.receive(note, eligible: canReviewRecording)
+    }
+
+    @objc private func reviewRecording() {
+        guard canReviewRecording,
+              let source = NSWorkspace.shared.frontmostApplication,
+              let bundleID = source.bundleIdentifier,
+              !model.config.disabledAppBundleIDs.contains(bundleID) else {
+            recordingInbox.invalidate()
+            return
+        }
+        do {
+            _ = try FocusedField.capture(app: source, avoidSecure: true, insert: false)
+        } catch {
+            recordingInbox.invalidate()
+            return
+        }
+        recordingInbox.review(ready: {
+            model.refreshPermissions()
+            return !allowQuit && onboardingController == nil && model.captureAvailable &&
+                CLIRecordingRequest.permits(model.config, permissions: model.permissions)
+        }, confirm: {
+            let alert = NSAlert()
+            alert.messageText = "Start microphone recording?"
+            let history = model.config.saveTranscriptHistory ? "History is on." : "History is off."
+            alert.informativeText = """
+            Any local app can request this. Only continue if you just ran Flowy --local record.
+            Apple on-device dictation will try to copy the result to the clipboard without pasting. \(history)
+            Use the Flowy menu to stop or cancel.
+            """
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Start Recording")
+            NSApp.activate(ignoringOtherApps: true)
+            return alert.runModal() == .alertSecondButtonReturn
+        }, start: {
+            guard NSApp.isActive,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            else { return }
+            cliRecording = model.startApprovedCLIRecording()
+        })
+    }
+
+    private var canReviewStop: Bool {
+        !allowQuit && NSApp.modalWindow == nil && onboardingController == nil &&
+        CLIRecordingRequest.owns(cliRecording, recording: model.activeDictationRecording)
+    }
+
+    @objc private func receiveStopRequest(_ note: Notification) {
+        stopInbox.receive(note, eligible: canReviewStop)
+    }
+
+    @objc private func reviewStopRecording() {
+        guard canReviewStop, let session = cliRecording else { return }
+        stopInbox.review(ready: {
+            !allowQuit && onboardingController == nil && cliRecording === session &&
+            CLIRecordingRequest.owns(session, recording: model.activeDictationRecording)
+        }, confirm: {
+            let alert = NSAlert()
+            alert.messageText = "Stop the CLI-requested recording?"
+            alert.informativeText = "Any local app can request this. Only continue if you just ran Flowy --local record stop."
+            alert.addButton(withTitle: "Keep Recording")
+            alert.addButton(withTitle: "Stop Recording")
+            NSApp.activate(ignoringOtherApps: true)
+            return alert.runModal() == .alertSecondButtonReturn
+        }, start: {
+            model.stopRecording()
+        })
     }
 
     @objc private func startRecording() {

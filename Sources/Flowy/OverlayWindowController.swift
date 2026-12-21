@@ -63,6 +63,7 @@ final class OverlayWindowController {
 
     private let panel: NSPanel
     private let model = OverlayModel()
+    private var host: NSHostingView<OverlayPill>?
     private var hideWorkItem: DispatchWorkItem?
 
     init() {
@@ -80,12 +81,19 @@ final class OverlayWindowController {
         hideWorkItem?.cancel()
         hideWorkItem = nil
         model.listening = state == .listening
-        model.level = 0
-        let host = NSHostingView(rootView: OverlayPill(state: state, model: model)
-            .frame(width: state.detail == nil ? nil : min(280, availableWidth))
-            .fixedSize(horizontal: false, vertical: true))
-        host.sizingOptions = [.intrinsicContentSize]
-        panel.contentView = host
+        if state != .processing { model.level = 0 }
+        let pill = OverlayPill(state: state, model: model, availableWidth: availableWidth)
+        let host: NSHostingView<OverlayPill>
+        if let existing = self.host {
+            host = existing
+            host.rootView = pill
+        } else {
+            host = NSHostingView(rootView: pill)
+            host.sizingOptions = [.intrinsicContentSize]
+            panel.contentView = host
+            self.host = host
+        }
+        host.layoutSubtreeIfNeeded()
         panel.setContentSize(host.intrinsicContentSize)
         host.layoutSubtreeIfNeeded()
         return panel
@@ -119,6 +127,7 @@ private final class OverlayModel: ObservableObject {
 private struct OverlayPill: View {
     let state: RecordingHUD
     @ObservedObject var model: OverlayModel
+    let availableWidth: CGFloat
     var contrastOverride: ColorSchemeContrast? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var systemContrast
@@ -146,7 +155,7 @@ private struct OverlayPill: View {
             } else {
                 surface(in: Capsule(style: .circular)) {
                     HStack(spacing: FloweyDesign.Space.related) {
-                        if state == .listening && !reduceMotion {
+                        if !state.terminal && !reduceMotion {
                             meter.accessibilityHidden(true)
                         } else {
                             Image(systemName: state == .listening ? "mic.fill" : state.status.symbol)
@@ -158,9 +167,12 @@ private struct OverlayPill: View {
                     .font(Instrument.label)
                     .padding(.horizontal, FloweyDesign.Space.inset)
                     .frame(minHeight: 34)
+                    .frame(minWidth: state.terminal ? nil : min(154, availableWidth), alignment: .leading)
                 }
             }
         }
+        .frame(width: state.detail == nil ? nil : min(280, availableWidth))
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 
@@ -173,12 +185,11 @@ private struct OverlayPill: View {
     }
 
     private var meter: some View {
-        let level = model.level.isFinite ? min(max(model.level, 0), 1) : 0
-        return HStack(spacing: 2) {
-            ForEach(0..<8) { index in
-                ink.cell(activeFill: Double(index) < level * 8 ? ink.signal : nil)
-                    .frame(width: 3, height: 12)
-            }
-        }
+        let level = state == .listening && model.level.isFinite ? min(max(model.level, 0), 1) : 0
+        return FloweyDesign.Wave(level: level)
+            .stroke(state == .listening ? ink.signal : ink.caption,
+                    style: StrokeStyle(lineWidth: contrast == .increased ? 2 : 1.5, lineCap: .round))
+            .frame(width: 38, height: 12)
+            .animation(.easeOut(duration: state == .processing ? 0.24 : 0.09), value: level)
     }
 }

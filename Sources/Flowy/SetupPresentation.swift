@@ -101,6 +101,7 @@ struct SetupPresentation: View {
     private typealias Instrument = FloweyDesign.Instrument
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var ink: Instrument { Instrument(scheme: scheme, contrast: contrastOverride ?? contrast) }
     private var rule: some View { Rectangle().fill(ink.rule).frame(height: 1) }
 
@@ -380,7 +381,18 @@ struct SetupPresentation: View {
     }
 
     private func readout(_ status: FloweyDesign.SessionStatus) -> some View {
-        Label(status.label, systemImage: status == .listening ? "mic.fill" : status.symbol)
+        Label {
+            Text(status.label)
+        } icon: {
+            if status == .listening && !reduceMotion {
+                FloweyDesign.Wave(level: 0.65)
+                    .stroke(ink.signal, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 24, height: 10)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: status == .listening ? "mic.fill" : status.symbol)
+            }
+        }
             .font(Instrument.readout)
             .foregroundStyle(status == .listening ? ink.signal : Color.primary)
     }

@@ -9,12 +9,34 @@ enum LocalCLI {
       config export </path>        Write saved settings to a new private file
       config validate </path>      Validate a settings backup without applying it
 
-    This command does not launch the app or control recording.
+    Flowy --local record           Request a recording; no --state-dir
+    Flowy --local record stop      Request to end that recording; no --state-dir
+    Nothing launches Flowy. For record, leave the configured app running in the
+    background in this login session. Within 30 seconds choose Review CLI Recording…
+    in its menu and confirm. Requires completed setup, Apple on-device speech,
+    microphone and speech access, Clipboard only, secure-field protection on,
+    Ollama and translation off. A stop request only applies to a confirmed
+    CLI-started recording and must also be confirmed in Flowy. You can always
+    stop or cancel manually from Flowy.
     """
 
     private enum Invalid: Error { case usage }
 
-    static func run(_ arguments: [String]) -> Int32 {
+    static func run(_ arguments: [String], post: (Notification) -> Void = { request in
+        DistributedNotificationCenter.default().postNotificationName(
+            request.name, object: request.object as? String, userInfo: nil, deliverImmediately: true
+        )
+    }) -> Int32 {
+        if arguments == ["record"] {
+            post(CLIRecordingRequest.make())
+            print("Posted only; delivery and recording are not confirmed. Within 30 seconds choose Review CLI Recording… in Flowy’s menu. See --local help for requirements.")
+            return 0
+        }
+        if arguments == ["record", "stop"] {
+            post(CLIRecordingRequest.make(stopping: true))
+            print("Posted only; delivery and stopping are not confirmed. Within 30 seconds choose Review CLI Stop… in Flowy’s menu.")
+            return 0
+        }
         var args = ArraySlice(arguments)
         do {
             let directory: URL

@@ -165,4 +165,89 @@ final class LocalMeetingTests: XCTestCase {
         try input.send(1)
         await fulfillment(of: [ended], timeout: 5)
     }
+
+    @MainActor
+    func testPairedMeetingKeepsEachSourceWithItsOwnAudioAcrossPause() async throws {
+        let a = MeetingDevice(device: AudioInputDevice(uid: "fixture-a", name: "Input A"), id: 101)
+        let b = MeetingDevice(device: AudioInputDevice(uid: "fixture-b", name: "Input B"), id: 102)
+        let pair = try XCTUnwrap(MeetingPair(a, b))
+        let inputA = try SyntheticInput()
+        let inputB = try SyntheticInput()
+        let inputs = [a.device.uid: inputA, b.device.uid: inputB]
+        let meeting = LocalMeeting(available: { true }, authorize: { true }, makeInput: {
+            XCTFail("A paired session must not fall back to the default input")
+            return try SyntheticInput()
+        }, devices: { [b, a] }, openDevice: { try XCTUnwrap(inputs[$0]) }) { samples in
+            if samples == Array(repeating: Float(0.25), count: 1600) + Array(repeating: Float(0.5), count: 1600) {
+                return "Alpha."
+            }
+            if samples == Array(repeating: Float(-0.25), count: 1600) + Array(repeating: Float(-0.5), count: 1600) {
+                return "Beta."
+            }
+            XCTFail("A source received mixed or missing audio")
+            return ""
+        }
+        await meeting.start(consented: true, pair: pair)?.value
+        try inputA.send(0.25)
+        try inputB.send(-0.25)
+        meeting.suspend()
+        try inputA.send(1)
+        try inputB.send(1)
+        await meeting.start(consented: true)?.value
+        try inputA.send(0.5)
+        try inputB.send(-0.5)
+        await meeting.end()?.value
+        XCTAssertEqual(meeting.phase, .transcript("A · Input A\nAlpha.\n\nB · Input B\nBeta."))
+    }
+
+    @MainActor
+    func testMissingPairedInputDoesNotRecordFromRemainingInput() async throws {
+        let a = MeetingDevice(device: AudioInputDevice(uid: "fixture-a", name: "Input A"), id: 101)
+        let b = MeetingDevice(device: AudioInputDevice(uid: "fixture-b", name: "Input B"), id: 102)
+        let pair = try XCTUnwrap(MeetingPair(a, b))
+        let meeting = LocalMeeting(available: { true }, authorize: { true }, makeInput: {
+            XCTFail("The default input must not take over after a device goes away")
+            return try SyntheticInput()
+        }, devices: { [a] }, openDevice: { _ in
+            XCTFail("Both inputs must still be present before opening either")
+            return try SyntheticInput()
+        }) { _ in
+            XCTFail("Audio was processed after losing a selected device")
+            return ""
+        }
+        await meeting.start(consented: true, pair: pair)?.value
+        guard case .failed = meeting.phase else { return XCTFail("Missing source must not be reported as recording") }
+    }
+
+    @MainActor
+    func testPairedInputLossBeforePauseOrEndDiscardsBothTracks() async throws {
+        let a = MeetingDevice(device: AudioInputDevice(uid: "fixture-a", name: "Input A"), id: 101)
+        let b = MeetingDevice(device: AudioInputDevice(uid: "fixture-b", name: "Input B"), id: 102)
+        let pair = try XCTUnwrap(MeetingPair(a, b))
+        for lostSource in [0, 1] {
+            for pauseFirst in [false, true] {
+                let inputs = [try SyntheticInput(), try SyntheticInput()]
+                let byUID = [a.device.uid: inputs[0], b.device.uid: inputs[1]]
+                let meeting = LocalMeeting(available: { true }, authorize: { true },
+                    devices: { [a, b] }, openDevice: { try XCTUnwrap(byUID[$0]) }) { _ in
+                        XCTFail("No affected audio may reach recognition")
+                        return "Unexpected transcript"
+                    }
+                await meeting.start(consented: true, pair: pair)?.value
+                try inputs[0].send(0.25)
+                try inputs[1].send(-0.25)
+                let reportLoss = try XCTUnwrap(inputs[lostSource].interrupted)
+                reportLoss()
+                if pauseFirst { meeting.suspend() }
+                let review = meeting.end()
+                XCTAssertNil(review, "Input \(lostSource), pause first: \(pauseFirst)")
+                await review?.value
+                if case .failed = meeting.phase {} else {
+                    XCTFail("Input \(lostSource), pause first: \(pauseFirst) must fail without a transcript")
+                }
+                XCTAssertEqual(inputs.map(\.stops), [1, 1])
+                XCTAssertNil(meeting.summary)
+            }
+        }
+    }
 }

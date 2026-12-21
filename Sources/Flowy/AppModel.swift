@@ -201,6 +201,12 @@ final class AppModel: ObservableObject {
         startRecording(destination: .dictation)
     }
 
+    func startApprovedCLIRecording() -> RecordingSession? {
+        guard captureAvailable else { return nil }
+        startRecording(destination: .dictation, requestPermissionsOnDenial: false)
+        return activeDictationRecording
+    }
+
     func startPracticeRecording() {
         startRecording(destination: .practice)
     }
@@ -227,9 +233,13 @@ final class AppModel: ObservableObject {
     }
 
     var captureAvailable: Bool { status == .idle && activeSession == nil }
+    var activeDictationRecording: RecordingSession? {
+        guard status == .recording, activeSession?.destination == .dictation else { return nil }
+        return activeSession
+    }
     var onWillBeginCapture: (() -> Void)?
 
-    private func startRecording(destination: RecordingSession.Destination) {
+    private func startRecording(destination: RecordingSession.Destination, requestPermissionsOnDenial: Bool = true) {
         guard captureAvailable else { return }
 
         if destination == .practice { practiceTranscript = nil }
@@ -241,7 +251,7 @@ final class AppModel: ObservableObject {
             lastError = reason
             onRecordingHUD?(.blocked(reason))
             FlowyLog.warn("Recording blocked: \(reason)")
-            if destination == .dictation { requestInitialPermissions() }
+            if destination == .dictation && requestPermissionsOnDenial { requestInitialPermissions() }
             return
         }
 
@@ -300,7 +310,6 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in await self?.handleRecognition(result, session: session) }
             }
             if session.backend == .whisper {
-                FlowyLog.info("Recording started (whisper) model=\(config.whisperModel) inputDevice=\(config.inputDevice ?? "default")")
                 try whisperRecorder.start(
                     deviceUID: config.inputDevice,
                     model: config.whisperModel,
@@ -308,7 +317,6 @@ final class AppModel: ObservableObject {
                     completion: completion
                 )
             } else {
-                FlowyLog.info("Recording started inputDevice=\(config.inputDevice ?? "default")")
                 let vadStop: (() -> Void)? = config.vadEnabled ? { [weak self] in
                     Task { @MainActor in
                         guard self?.activeSession === session else { return }
@@ -334,6 +342,8 @@ final class AppModel: ObservableObject {
                     completion: completion
                 )
             }
+            let engine = session.backend == .whisper ? "(whisper) model=\(config.whisperModel) " : ""
+            FlowyLog.info("Recording started \(engine)inputDevice=\(config.inputDevice ?? "default")")
             setStatus(.recording)
             onRecordingHUD?(.listening)
             scheduleRecordingTimeout(session)
