@@ -25,7 +25,7 @@ struct LocalMeetingView: View {
         }
         .padding(FloweyDesign.Space.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(FloweyDesign.canvas)
+        .tidalWorkspace()
         .onDisappear { meeting.discard() }
     }
 
@@ -56,7 +56,9 @@ struct LocalMeetingView: View {
                 } else {
                     Button("Resume") { meeting.start(consented: true) }
                 }
-                Button("End & Review") { meeting.end() }.buttonStyle(.borderedProminent)
+                Button("End & Review") { meeting.end() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(FloweyDesign.Instrument.action)
                 discard
             }
         case .reviewing:
@@ -125,6 +127,7 @@ struct LocalMeetingView: View {
                 consent = false
             }
             .buttonStyle(.borderedProminent)
+            .tint(FloweyDesign.Instrument.action)
             .disabled(!consent || (paired && selectedPair == nil))
         }
         .onChange(of: first) { _ in consent = false }

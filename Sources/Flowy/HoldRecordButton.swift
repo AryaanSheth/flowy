@@ -31,9 +31,7 @@ final class HoldRecordButtonView: NSView {
     }
     private var mouseIsDown = false
 
-    // Brand teal
-    private static let teal    = NSColor(red: 0.102, green: 0.686, blue: 0.678, alpha: 1.0)
-    private static let tealDim = NSColor(red: 0.086, green: 0.580, blue: 0.573, alpha: 1.0)
+    private static let teal = NSColor(FloweyDesign.Instrument.turquoise)
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 44) }
 
@@ -76,15 +74,15 @@ final class HoldRecordButtonView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
 
         let fill: NSColor
         if isRecording {
-            fill = NSColor.systemRed.withAlphaComponent(mouseIsDown ? 0.75 : 1.0)
+            fill = NSColor(red: 1, green: 0.48, blue: 0.46, alpha: 1)
         } else if canStart {
-            fill = mouseIsDown ? Self.tealDim : Self.teal
+            fill = mouseIsDown ? Self.teal.highlight(withLevel: 0.25) ?? Self.teal : Self.teal
         } else {
-            fill = .disabledControlTextColor
+            fill = .labelColor.withAlphaComponent(0.1)
         }
         fill.setFill()
         path.fill()
@@ -97,10 +95,11 @@ final class HoldRecordButtonView: NSView {
         para.alignment = .center
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold),
-            .foregroundColor: NSColor.white,
+            .foregroundColor: isRecording || canStart ? NSColor.black : NSColor.secondaryLabelColor,
             .paragraphStyle: para,
         ]
-        text.draw(in: rect.insetBy(dx: 12, dy: 14), withAttributes: attrs)
+        let height = text.size(withAttributes: attrs).height.rounded(.up)
+        text.draw(in: rect.insetBy(dx: 8, dy: (rect.height - height) / 2), withAttributes: attrs)
     }
 
 }

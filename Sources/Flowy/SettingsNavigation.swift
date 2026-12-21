@@ -34,7 +34,7 @@ struct SettingsNavigation: View {
     @Binding var selection: SettingsPage
     var rail = false
     var signal = Color.accentColor
-    static let railWidth: CGFloat = 140
+    static let railWidth: CGFloat = 156
 
     var group: Binding<SettingsPage.Group> {
         Binding(get: { selection.group }, set: { if $0 != selection.group { selection = $0.firstPage } })
@@ -76,10 +76,10 @@ struct SettingsNavigation: View {
                                 }
                                 .font(FloweyDesign.Instrument.text.weight(selected ? .semibold : .regular))
                                 .padding(.horizontal, FloweyDesign.Space.related)
-                                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                                 .foregroundStyle(selected ? signal : Color.primary)
                                 .background(selected ? signal.opacity(0.12) : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 6))
+                                            in: RoundedRectangle(cornerRadius: 9))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

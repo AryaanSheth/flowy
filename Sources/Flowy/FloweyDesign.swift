@@ -214,6 +214,7 @@ enum FloweyDesign {
             if prominent {
                 Button(title, role: role, action: perform)
                     .buttonStyle(.borderedProminent)
+                    .tint(Instrument.action)
                     .controlSize(.regular)
             } else {
                 Button(title, role: role, action: perform)

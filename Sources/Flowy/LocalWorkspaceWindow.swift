@@ -16,6 +16,9 @@ final class LocalWorkspaceWindow: NSObject, NSWindowDelegate {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440),
                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             panel.title = "Local Transcription"
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.titlebarAppearsTransparent = true
+            panel.backgroundColor = NSColor(FloweyDesign.Instrument(scheme: .dark, contrast: .standard).paper)
             panel.contentMinSize = NSSize(width: 440, height: 360)
             panel.isReleasedWhenClosed = false
             panel.isRestorable = false
@@ -101,19 +104,51 @@ struct LocalModelChoice: View {
     let choose: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: FloweyDesign.Space.section) {
-            FloweyDesign.SectionHeading(title: "Transcribe on this Mac", detail:
-                "Choose a trusted, fully local multilingual WhisperKit folder for this window. Nothing is downloaded or shared with dictation.")
-            Text("The folder must contain AudioEncoder, TextDecoder and MelSpectrogram (.mlmodelc), plus matching tokenizer.json and tokenizer_config.json.")
-            if failed {
-                Label("Model unavailable. Check the files and choose a compatible folder.", systemImage: "exclamationmark.triangle")
+        ScrollView {
+            FloweyDesign.TidalWave().frame(height: 104)
+            VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
+                Text("Transcribe on this Mac").font(FloweyDesign.TypeStyle.title).accessibilityAddTraits(.isHeader)
+                Text("Choose a trusted multilingual WhisperKit folder. Flowy uses it only in this window. Nothing is downloaded or shared with dictation.")
+                    .fixedSize(horizontal: false, vertical: true)
+                if failed {
+                    Label("Model unavailable. Check the files and choose a compatible folder.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack { choices }.fixedSize()
+                    VStack(alignment: .leading) { choices }
+                }
+                Text("Required: AudioEncoder, TextDecoder and MelSpectrogram (.mlmodelc), plus matching tokenizer.json and tokenizer_config.json.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Button("Choose Model for WAV…") { choose(false) }.buttonStyle(.borderedProminent)
-                Button("Choose Model for Meeting…") { choose(true) }
-            }
+            .padding(.horizontal, FloweyDesign.Space.section)
+            .padding(.bottom, FloweyDesign.Space.section)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(FloweyDesign.Space.section)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .tidalWorkspace()
+    }
+
+    @ViewBuilder private var choices: some View {
+        Button("Choose Model for WAV…") { choose(false) }
+            .buttonStyle(.borderedProminent)
+            .tint(FloweyDesign.Instrument.action)
+        Button("Choose Model for Meeting…") { choose(true) }
+    }
+}
+
+extension View {
+    func tidalWorkspace() -> some View {
+        modifier(WorkspaceSurfaceStyle())
+    }
+}
+
+private struct WorkspaceSurfaceStyle: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let ink = FloweyDesign.Instrument(scheme: scheme, contrast: contrast)
+        content.background(ink.paper)
     }
 }

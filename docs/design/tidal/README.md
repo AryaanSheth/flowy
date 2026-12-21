@@ -1,5 +1,15 @@
 # Tidal Signal
 
+## Native implementation
+
+These are offscreen AppKit/SwiftUI captures, not concept artwork. The recording HUD is a passive indicator, so it shows a microphone, status and level trace, not an interactive Stop button or simulated elapsed time. The new Welcome wave uses a cached Gaussian texture; neither the illustration nor its grain samples the microphone.
+
+[Welcome](native/Welcome.png) · [Recording settings](native/Record.png) · [Listening HUD](native/Listening.png)
+
+The Settings capture uses a private test home and an example shortcut. It shows a missing permission, not the permission status of your Mac. The HUD uses synthetic input. These images do not establish live recognition or editor insertion.
+
+## Original concept
+
 ![Welcome and recording HUD](Flowy.png)
 
 An original static design study for Flowy, not a working screen. [Editable artwork](Flowy.svg). Use the PNG to judge the texture: some system SVG readers omit the grain and glow.

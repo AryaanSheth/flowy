@@ -2,32 +2,15 @@ import AppKit
 import Speech
 import SwiftUI
 
-// MARK: – Design tokens (glass palette)
 private enum G {
     static let text    = Color.primary
     static let dim     = Color.secondary
-    static let faint   = Color.secondary
+    static let faint   = Color.primary.opacity(0.76)
     static let border  = Color(nsColor: .separatorColor)
     static let fill    = Color.primary.opacity(0.055)
-    static let teal    = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.10, green: 0.80, blue: 0.72, alpha: 1)
-            : NSColor(red: 0, green: 0.40, blue: 0.37, alpha: 1)
-    })
+    static let teal = FloweyDesign.Instrument.turquoise
     static let danger  = Color(nsColor: .systemRed)
     static let warn    = Color(nsColor: .systemOrange)
-}
-
-// MARK: – Button styles
-private struct PrimaryBtn: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.black.opacity(0.85))
-            .padding(.horizontal, 16).padding(.vertical, 7)
-            .background(G.teal.opacity(configuration.isPressed ? 0.7 : 1),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-    }
 }
 
 private struct NudgeBtn: ButtonStyle {
@@ -103,7 +86,7 @@ struct SettingsView: View {
                     layout {
                         SettingsNavigation(selection: $tab, rail: rail, signal: ink.signal)
                             .frame(maxWidth: rail ? nil : .infinity)
-                            .background(G.fill)
+                            .background(Color.black.opacity(scheme == .dark ? 0.20 : 0.03))
                             .overlay(alignment: rail ? .trailing : .bottom) {
                                 ink.rule.frame(width: rail ? 1 : nil, height: rail ? nil : 1)
                             }
@@ -127,24 +110,12 @@ struct SettingsView: View {
     // MARK: – Header
     private var header: some View {
         HStack(spacing: 10) {
-            // Wave logo
-            Canvas { ctx, size in
-                var p = Path()
-                let h = size.height, w = size.width
-                p.move(to: .init(x: 0, y: h * 0.5))
-                p.addCurve(to: .init(x: w * 0.5, y: h * 0.5),
-                           control1: .init(x: w * 0.15, y: h * 0.1),
-                           control2: .init(x: w * 0.35, y: h * 0.9))
-                p.addCurve(to: .init(x: w, y: h * 0.5),
-                           control1: .init(x: w * 0.65, y: h * 0.1),
-                           control2: .init(x: w * 0.85, y: h * 0.9))
-                ctx.stroke(p, with: .color(ink.signal),
-                           style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-            }
-            .frame(width: 20, height: 11)
-
-            Text("flowy")
-                .font(.system(size: 13, weight: .semibold))
+            FloweyDesign.Wave(level: 1)
+                .stroke(ink.signal, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .frame(width: 30, height: 18)
+                .accessibilityHidden(true)
+            Text("Flowy")
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(G.text)
                 .tracking(-0.3)
 
@@ -152,7 +123,7 @@ struct SettingsView: View {
 
             HStack(spacing: 5) {
                 Circle().fill(statusDot).frame(width: 5, height: 5)
-                Text(model.status.label)
+                Text(model.status.label.capitalized)
                     .font(FloweyDesign.Instrument.label)
                     .foregroundStyle(ink.caption)
             }
@@ -213,20 +184,25 @@ struct SettingsView: View {
 
     private var recordTab: some View {
         VStack(alignment: .leading, spacing: 0) {
-            tabTitle("Record")
+            HStack {
+                tabTitle("Record")
+                Spacer()
+                FloweyDesign.TidalWave()
+                    .frame(width: 166, height: 62)
+                    .mask(LinearGradient(colors: [.clear, .white, .white, .clear],
+                                         startPoint: .leading, endPoint: .trailing))
+            }
             HStack {
                 Text(permissionSummary)
-                    .font(.callout)
+                    .font(.body)
+                    .foregroundStyle(model.permissions.recordingBlock(for: model.config.recognitionBackend) == nil
+                                     ? ink.caption : ink.warning)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 setupButton
             }
             .padding(.bottom, 14)
-            statsSummary
-                .padding(.bottom, 16)
-
-            // Hold-to-record button
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     HoldRecordButton(
                         isRecording: model.status == .recording,
@@ -234,7 +210,7 @@ struct SettingsView: View {
                         onPress: model.startRecording,
                         onRelease: model.stopRecording
                     )
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     Button(model.status == .recording ? "Stop Recording" : "Start Recording") {
                         if model.status == .recording { model.stopRecording() }
                         else if model.status == .idle { model.startRecording() }
@@ -242,9 +218,11 @@ struct SettingsView: View {
                     .disabled(model.status != .recording && !canStartRecording)
                 }
                 Text(model.config.deliveryDescription(trusted: model.permissions.accessibilityTrusted))
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(ink.caption)
             }
             .padding(.bottom, 20)
+            statsSummary
+                .padding(.bottom, 16)
 
             DisclosureGroup("Modes and app rules") {
                 ModeSettingsControls(draft: Binding(get: { draft }, set: { next in
@@ -357,6 +335,7 @@ struct SettingsView: View {
 
     private var dictionaryTab: some View {
         VStack(alignment: .leading, spacing: 16) {
+            tabTitle("Dictionary")
             SettingsLanguageControls(workspace: workspace)
             TextField("Preview a spoken phrase", text: $testInput)
                 .textFieldStyle(GlassField())
@@ -416,7 +395,7 @@ struct SettingsView: View {
             LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(matches) { entry in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: entry.text).font(FloweyDesign.Instrument.text).textSelection(.enabled)
+                        Text(verbatim: entry.text).font(.system(size: 15)).lineSpacing(3).textSelection(.enabled)
                         Text(entry.isPreserved ? "Preserved" : "New")
                             .font(FloweyDesign.TypeStyle.compact)
                             .foregroundStyle(ink.caption)
@@ -731,10 +710,10 @@ struct SettingsView: View {
     private func statCell(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(G.faint)
+                .font(.callout)
+                .foregroundStyle(ink.caption)
             Text(value)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
                 .foregroundStyle(G.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

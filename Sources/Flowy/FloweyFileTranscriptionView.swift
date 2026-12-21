@@ -55,7 +55,7 @@ struct FloweyFileTranscriptionView: View {
             .padding(FloweyDesign.Space.section)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(FloweyDesign.canvas)
+        .tidalWorkspace()
         .onDisappear { job.cancel() }
     }
 
