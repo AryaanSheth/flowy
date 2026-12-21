@@ -15,6 +15,33 @@ struct PullProgress: Decodable {
 }
 
 enum OllamaClient {
+    // Generation and management both use a numeric loopback address, never DNS.
+    static func loopback(_ endpoint: String) -> String? {
+        guard let parts = URLComponents(string: endpoint),
+              parts.scheme == "http", let host = parts.host,
+              ["localhost", "127.0.0.1", "[::1]"].contains(host),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/",
+              (1...65535).contains(parts.port ?? 80) else { return nil }
+        let address = host == "localhost" ? "127.0.0.1" : host
+        return "http://\(address):\(parts.port ?? 80)"
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static let localSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
     private struct GenerateRequest: Encodable {
         let model: String
         let prompt: String
@@ -83,7 +110,7 @@ enum OllamaClient {
         ))
 
         let (data, response) = try await withTimeout(seconds: timeoutSeconds) {
-            try await URLSession.shared.data(for: request)
+            try await localSession.data(for: request)
         }
         try validate(response: response, data: data)
         return try JSONDecoder().decode(GenerateResponse.self, from: data)
@@ -111,7 +138,7 @@ enum OllamaClient {
             ))
 
             let (_, response) = try await withTimeout(seconds: LocalPolishResolver.warmUpTimeoutSeconds) {
-                try await URLSession.shared.data(for: request)
+                try await localSession.data(for: request)
             }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 FlowyLog.warn("Ollama warm-up returned HTTP \(http.statusCode)")
@@ -127,8 +154,9 @@ enum OllamaClient {
 
     static func pull(endpoint: String, model: String) -> AsyncThrowingStream<PullProgress, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let worker = Task {
                 do {
+                    try Task.checkCancellation()
                     let url = try apiURL(endpoint: endpoint, path: "/api/pull")
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
@@ -136,7 +164,7 @@ enum OllamaClient {
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.httpBody = try JSONEncoder().encode(["name": model] as [String: String])
 
-                    let (asyncBytes, response) = try await URLSession.shared.bytes(for: request)
+                    let (asyncBytes, response) = try await localSession.bytes(for: request)
                     if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                         throw FlowyError.message("HTTP \(http.statusCode)")
                     }
@@ -159,6 +187,7 @@ enum OllamaClient {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { _ in worker.cancel() }
         }
     }
 
@@ -176,7 +205,7 @@ enum OllamaClient {
         var request = URLRequest(url: url)
         request.timeoutInterval = 3
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await localSession.data(for: request)
         try validate(response: response, data: data)
         return try JSONDecoder().decode(TagsResponse.self, from: data)
             .models
@@ -184,10 +213,8 @@ enum OllamaClient {
     }
 
     private static func apiURL(endpoint: String, path: String) throws -> URL {
-        let base = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: base + path) else {
-            throw FlowyError.message("Invalid Ollama endpoint")
+        guard let base = loopback(endpoint), let url = URL(string: base + path) else {
+            throw FlowyError.message("Local endpoint required")
         }
         return url
     }

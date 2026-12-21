@@ -1,13 +1,19 @@
 import Foundation
 
 struct AppConfig: Codable, Equatable {
-    static let currentSchemaVersion = 7
+    static let currentSchemaVersion = 8
 
     var schemaVersion: Int
     var hotkey: String
     var hotkeyMode: HotkeyMode
     var autostart: Bool
     var dictionary: [String: String]
+    var vocabulary: [String] = []
+    var snippets: [String: String] = [:]
+    var selectedMode: DictationMode?
+    var appModes: [String: DictationMode] = [:]
+    var defaultMode: DictationMode = .legacy
+    var customInstruction = ""
     var inputDevice: String?
     var recognitionLocaleIdentifier: String?
     var recognitionBackend: RecognitionBackend
@@ -104,6 +110,7 @@ struct AppConfig: Codable, Equatable {
         case hotkeyMode
         case autostart
         case dictionary
+        case vocabulary, snippets, selectedMode, appModes, defaultMode, customInstruction
         case inputDevice
         case recognitionLocaleIdentifier
         case recognitionBackend
@@ -139,6 +146,12 @@ struct AppConfig: Codable, Equatable {
         hotkeyMode = try c.decodeIfPresent(HotkeyMode.self, forKey: .hotkeyMode) ?? .hold
         autostart = try c.decodeIfPresent(Bool.self, forKey: .autostart) ?? false
         dictionary = try c.decodeIfPresent([String: String].self, forKey: .dictionary) ?? [:]
+        vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
+        snippets = try c.decodeIfPresent([String: String].self, forKey: .snippets) ?? [:]
+        selectedMode = try c.decodeIfPresent(DictationMode.self, forKey: .selectedMode)
+        appModes = try c.decodeIfPresent([String: DictationMode].self, forKey: .appModes) ?? [:]
+        defaultMode = try c.decodeIfPresent(DictationMode.self, forKey: .defaultMode) ?? .legacy
+        customInstruction = try c.decodeIfPresent(String.self, forKey: .customInstruction) ?? ""
         inputDevice = try c.decodeIfPresent(String.self, forKey: .inputDevice)
         recognitionLocaleIdentifier = try c.decodeIfPresent(String.self, forKey: .recognitionLocaleIdentifier)
         recognitionBackend = try c.decodeIfPresent(RecognitionBackend.self, forKey: .recognitionBackend) ?? .apple
@@ -265,15 +278,20 @@ struct AppConfig: Codable, Equatable {
             next.ollamaPrompt = defaults.ollamaPrompt
         }
 
-        var cleanDictionary: [String: String] = [:]
-        for (key, value) in next.dictionary {
-            let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let cleanValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleanKey.isEmpty {
-                cleanDictionary[cleanKey] = cleanValue
-            }
+        next.dictionary = DictionaryRewriter.cleaned(dictionary)
+        next.snippets = DictionaryRewriter.cleaned(snippets, literal: true)
+        var seen = Set<String>()
+        next.vocabulary = vocabulary.compactMap { term in
+            let phrase = term.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !phrase.isEmpty, seen.insert(phrase.lowercased()).inserted else { return nil }
+            return phrase
         }
-        next.dictionary = cleanDictionary
+        next.appModes = [:]
+        for (key, mode) in appModes.sorted(by: { $0.key < $1.key }) {
+            let id = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !id.isEmpty { next.appModes[id] = mode }
+        }
+        next.customInstruction = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return next
     }

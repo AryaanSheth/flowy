@@ -35,40 +35,42 @@ struct TranslationLanguage: Identifiable {
 @available(macOS 15, *)
 @MainActor
 final class TranslationBridge: ObservableObject {
-    /// Setting this triggers `.translationTask` in TranslationBackgroundView.
-    @Published private(set) var config: TranslationSession.Configuration?
-
-    private var cachedSession: TranslationSession?
-    private var cachedTargetBCP47: String?
-    private var sessionWaiters: [CheckedContinuation<TranslationSession, Error>] = []
+    struct Request {
+        let id: UUID
+        let config: TranslationSession.Configuration
+        let text: String
+        let completion: CheckedContinuation<String, Error>
+    }
+    @Published private(set) var request: Request?
 
     func translate(_ text: String, targetLanguageBCP47: String) async throws -> String {
-        let session = try await session(for: targetLanguageBCP47)
-        let response = try await session.translate(text)
-        return response.targetText
-    }
-
-    // Called by TranslationBackgroundView once a session is ready
-    func sessionReady(_ session: TranslationSession) {
-        cachedSession = session
-        let waiters = sessionWaiters
-        sessionWaiters.removeAll()
-        waiters.forEach { $0.resume(returning: session) }
-    }
-
-    private func session(for bcp47: String) async throws -> TranslationSession {
-        if let s = cachedSession, cachedTargetBCP47 == bcp47 { return s }
-
-        cachedSession = nil
-        cachedTargetBCP47 = bcp47
-        config = TranslationSession.Configuration(
-            source: nil,
-            target: Locale.Language(identifier: bcp47)
-        )
-
-        return try await withCheckedThrowingContinuation { cont in
-            sessionWaiters.append(cont)
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { completion in
+                request?.completion.resume(throwing: CancellationError())
+                request = Request(id: id, config: .init(source: nil, target: .init(identifier: targetLanguageBCP47)),
+                                  text: text, completion: completion)
+            }
+        } onCancel: {
+            Task { @MainActor in self.finish(id, .failure(CancellationError())) }
         }
+    }
+
+    func perform(_ id: UUID, session: TranslationSession) async {
+        guard let request, request.id == id, !Task.isCancelled else { return }
+        do {
+            let response = try await session.translate(request.text)
+            finish(id, .success(response.targetText))
+        } catch {
+            finish(id, .failure(error))
+        }
+    }
+
+    private func finish(_ id: UUID, _ result: Result<String, Error>) {
+        guard let pending = request, pending.id == id else { return }
+        request = nil
+        pending.completion.resume(with: result)
     }
 }
 
@@ -79,10 +81,12 @@ struct TranslationBackgroundView: View {
     @ObservedObject var bridge: TranslationBridge
 
     var body: some View {
+        let pending = bridge.request
         Color.clear
             .frame(width: 1, height: 1)
-            .translationTask(bridge.config) { session in
-                await MainActor.run { bridge.sessionReady(session) }
+            .translationTask(pending?.config) { session in
+                if let pending { await bridge.perform(pending.id, session: session) }
             }
+            .id(pending?.id)
     }
 }

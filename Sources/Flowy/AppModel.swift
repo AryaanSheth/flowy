@@ -22,11 +22,13 @@ final class RecordingSession {
 
     let destination: Destination
     let backend: RecognitionBackend
+    let pipeline: TranscriptPipeline?
     private var discarded = false
 
-    init(destination: Destination, backend: RecognitionBackend) {
+    init(destination: Destination, backend: RecognitionBackend, pipeline: TranscriptPipeline? = nil) {
         self.destination = destination
         self.backend = backend
+        self.pipeline = destination == .dictation ? pipeline : nil
     }
 
     func discardPractice() {
@@ -62,6 +64,7 @@ final class RecordingSession {
 final class AppModel: ObservableObject {
     @Published private(set) var status: AppStatus = .idle
     @Published private(set) var practiceTranscript: String?
+    @Published private(set) var lastTranscript: TranscriptResult?
     @Published private(set) var config: AppConfig
     @Published private(set) var history: [String] = [] {
         didSet { UserDefaults.standard.set(history, forKey: Self.historyKey) }
@@ -103,6 +106,7 @@ final class AppModel: ObservableObject {
     private var latestPartialText = ""
     private var streamingEnabledForRecording = false
     private var ollamaWarmUpTask: Task<Void, Never>?
+    private var processing: Task<TranscriptResult?, Never>?
 
     init(config: AppConfig = .load()) {
         self.config = config
@@ -159,6 +163,7 @@ final class AppModel: ObservableObject {
         let clean = nextConfig.sanitized()
         try clean.save()
         config = clean
+        if !clean.ollamaEnabled { ollamaWarmUpTask?.cancel() }
         if streamingEnabledForRecording && !shouldStreamPartials {
             streamingEnabledForRecording = false
             output?.invalidate()
@@ -238,8 +243,10 @@ final class AppModel: ObservableObject {
             onRecordingHUD?(.blocked("Check the Flowy menu for details."))
             return
         }
-        let session = RecordingSession(destination: destination, backend: config.recognitionBackend)
+        let pipeline = destination == .dictation ? TranscriptPipeline(config: config, bundleID: capturedBundleID) : nil
+        let session = RecordingSession(destination: destination, backend: config.recognitionBackend, pipeline: pipeline)
         activeSession = session
+        if let pipeline, pipeline.prompt != nil { warmUpLocalPolish(pipeline.config) }
         beginCapture(session)
     }
 
@@ -270,7 +277,6 @@ final class AppModel: ObservableObject {
         liveWPM = 0
         liveDurationSeconds = 0
         streamingEnabledForRecording = shouldStreamPartials
-        warmUpLocalPolishIfNeeded(config)
         return true
     }
 
@@ -305,7 +311,7 @@ final class AppModel: ObservableObject {
                 try speechRecorder.start(
                     deviceUID: config.inputDevice,
                     localeIdentifier: config.recognitionLocaleIdentifier,
-                    contextualStrings: dictionaryContextualStrings(config),
+                    contextualStrings: session.pipeline?.contextualStrings ?? [],
                     onPartial: { [weak self] text in
                         Task { @MainActor in
                             guard session.destination == .dictation, self?.activeSession === session,
@@ -359,6 +365,7 @@ final class AppModel: ObservableObject {
     }
 
     func clearHistory() {
+        lastTranscript = nil
         history.removeAll()
     }
 
@@ -413,7 +420,9 @@ final class AppModel: ObservableObject {
             onRecordingHUD?(.recognitionFailed)
             if session.destination == .dictation { FlowyLog.error("Speech failed: \(message)") }
         case .dictation(let text):
-            if let output { await processRecognition(text, destination: output) }
+            if let output, let pipeline = session.pipeline {
+                await processRecognition(text, destination: output, pipeline: pipeline)
+            }
         }
     }
 
@@ -448,24 +457,12 @@ final class AppModel: ObservableObject {
             return
         }
 
-        let text = prepareRecognizedText(
-            rawText,
-            config: config
-        )
-        guard !text.isEmpty else { return }
+        guard let text = activeSession?.pipeline?.partial(rawText), !text.isEmpty else { return }
 
         output?.update(text)
     }
 
-    private func warmUpLocalPolishIfNeeded(_ snapshot: AppConfig) {
-        let effectivePrompt = LocalPolishResolver.prompt(
-            ollamaEnabled: snapshot.ollamaEnabled,
-            activeToneID: snapshot.activeToneID,
-            customTones: snapshot.customTones,
-            fallbackPrompt: snapshot.ollamaPrompt
-        )
-        guard effectivePrompt != nil else { return }
-
+    private func warmUpLocalPolish(_ snapshot: AppConfig) {
         ollamaWarmUpTask?.cancel()
         ollamaWarmUpTask = Task {
             let started = Date()
@@ -479,6 +476,8 @@ final class AppModel: ObservableObject {
     }
 
     private func resetRecording() {
+        processing?.cancel()
+        processing = nil
         recordingTimeout?.cancel()
         recordingTimeout = nil
         capturedBundleID = nil
@@ -495,61 +494,39 @@ final class AppModel: ObservableObject {
         setStatus(.idle)
     }
 
-    private func processRecognition(_ rawText: String, destination: TextOutput) async {
+    private func processRecognition(_ rawText: String, destination: TextOutput, pipeline: TranscriptPipeline) async {
         FlowyLog.info("Speech result chars=\(rawText.count)")
-        let snapshot = config
-        var text = prepareRecognizedText(
-            rawText,
-            config: snapshot
-        )
-        text = AmendmentRewriter.apply(text)
-
-        // Resolve the effective Ollama prompt: active tone overrides ollamaPrompt.
-        // An empty prompt (Raw tone) means skip Ollama entirely.
-        let allTones = TonePreset.builtIns + snapshot.customTones
-        let activeTone = snapshot.activeToneID.flatMap { id in allTones.first { $0.id == id } }
-        let effectivePrompt = LocalPolishResolver.prompt(
-            ollamaEnabled: snapshot.ollamaEnabled,
-            activeToneID: snapshot.activeToneID,
-            customTones: snapshot.customTones,
-            fallbackPrompt: snapshot.ollamaPrompt
-        )
-
-        if let prompt = effectivePrompt {
-            destination.checkDestination()
-            let started = Date()
-            let toneLabel = activeTone?.name ?? "ollama"
-            FlowyLog.info("Ollama enhancement started tone=\(toneLabel) model=\(snapshot.ollamaModel)")
-            do {
-                let enhanced = try await OllamaClient.enhance(
-                    endpoint: snapshot.ollamaEndpoint,
-                    model: snapshot.ollamaModel,
-                    system: prompt,
-                    text: text,
-                    timeoutSeconds: LocalPolishResolver.maxBlockingSeconds
-                )
-                if !enhanced.isEmpty { text = enhanced }
-            } catch {
-                FlowyLog.warn("Ollama enhancement skipped: \(error.localizedDescription)")
-            }
-            let latency = Date().timeIntervalSince(started)
-            FlowyLog.info(String(format: "Ollama enhancement latency %.2fs", latency))
+        let snapshot = pipeline.config
+        let task = Task<TranscriptResult?, Never> {
+            return await pipeline.finish(rawText, current: {
+                guard self.output === destination else { return nil }
+                var live = self.config
+                if self.isDisabled {
+                    live.ollamaEnabled = false
+                    live.translationEnabled = false
+                }
+                return live
+            }, polish: { text, prompt in
+                guard self.output === destination, self.config.ollamaEnabled, !self.isDisabled else {
+                    throw CancellationError()
+                }
+                destination.checkDestination()
+                return try await OllamaClient.enhance(endpoint: snapshot.ollamaEndpoint, model: snapshot.ollamaModel,
+                                                      system: prompt, text: text,
+                                                      timeoutSeconds: LocalPolishResolver.maxBlockingSeconds)
+            }, translate: translateText.map { translate in
+                { text, target in
+                    guard self.output === destination, self.config.translationEnabled,
+                          self.config.experimentalFeaturesEnabled, !self.isDisabled else { throw CancellationError() }
+                    destination.checkDestination()
+                    return try await translate(text, target)
+                }
+            })
         }
-
-        guard destination === output, !Task.isCancelled else { return }
-        if snapshot.experimentalFeaturesEnabled, snapshot.translationEnabled, let translate = translateText {
-            destination.checkDestination()
-            let started = Date()
-            FlowyLog.info("Translation started target=\(snapshot.translationTargetLanguage)")
-            do {
-                let translated = try await translate(text, snapshot.translationTargetLanguage)
-                if !translated.isEmpty { text = translated }
-            } catch {
-                FlowyLog.warn("Translation failed: \(error.localizedDescription)")
-            }
-            FlowyLog.info(String(format: "Translation latency %.2fs", Date().timeIntervalSince(started)))
-        }
-        guard destination === output, !Task.isCancelled else { return }
+        processing = task
+        guard let transcript = await task.value, destination === output, !Task.isCancelled else { return }
+        lastTranscript = transcript
+        let text = transcript.text
         updateDictationStats(finalText: text)
 
         history.insert(text, at: 0)
@@ -579,26 +556,6 @@ final class AppModel: ObservableObject {
         case .failed:
             lastError = "Delivery could not be confirmed. Check the original field. Final text saved in History."
         }
-    }
-
-    /// The corrected/desired words from the custom dictionary, fed to the
-    /// recognizer as contextual strings to bias it toward the user's vocabulary.
-    private func dictionaryContextualStrings(_ config: AppConfig) -> [String] {
-        Array(Set(
-            config.dictionary.values
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        ))
-    }
-
-    private func prepareRecognizedText(
-        _ rawText: String,
-        config: AppConfig
-    ) -> String {
-        var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        text = DictionaryRewriter.apply(text, dictionary: config.dictionary)
-        text = PunctuationRewriter.apply(text)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func updateLiveStats(partialText: String) {

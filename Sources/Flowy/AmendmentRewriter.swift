@@ -15,10 +15,17 @@ enum AmendmentRewriter {
         ", actually ",
     ]
 
-    static func apply(_ text: String) -> String {
+    static func apply(_ text: String, language: String = "en") -> String {
+        let phrases: [String]
+        switch language {
+        case "es": phrases = [", mejor dicho, ", ", quiero decir ", ", perdón, "]
+        case "fr": phrases = [", je veux dire ", ", plutôt ", ", pardon, "]
+        case "de": phrases = [", ich meine ", ", nein, "]
+        default: phrases = markers
+        }
         var current = text
         for _ in 0..<3 {
-            let next = applyOnce(current)
+            let next = applyOnce(current, markers: phrases)
             if next == current { break }
             current = next
         }
@@ -26,7 +33,7 @@ enum AmendmentRewriter {
     }
 
     // Single pass: find the rightmost amendment marker and resolve it
-    private static func applyOnce(_ text: String) -> String {
+    private static func applyOnce(_ text: String, markers: [String]) -> String {
         var bestRange: Range<String.Index>?
         for marker in markers {
             if let range = text.range(of: marker, options: [.caseInsensitive, .backwards]) {
@@ -43,7 +50,8 @@ enum AmendmentRewriter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pre.isEmpty, !post.isEmpty else { return text }
 
-        FlowyLog.info("Amendment resolved pre='\(pre)' post='\(post)'")
+        guard pre.utf8.count + post.utf8.count <= 8192,
+              tokens(pre).count * tokens(post).count <= 65_536 else { return text }
         return merge(pre: pre, post: post)
     }
 
@@ -85,10 +93,11 @@ enum AmendmentRewriter {
     // Returns parallel arrays of 0-based indices where the LCS matches occur
     private static func lcsIndices(_ a: [String], _ b: [String]) -> ([Int], [Int]) {
         let m = a.count, n = b.count
+        let left = a.map(core), right = b.map(core)
         var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
         for i in 1...m {
             for j in 1...n {
-                dp[i][j] = core(a[i-1]) == core(b[j-1])
+                dp[i][j] = left[i-1] == right[j-1]
                     ? dp[i-1][j-1] + 1
                     : max(dp[i-1][j], dp[i][j-1])
             }
@@ -96,7 +105,7 @@ enum AmendmentRewriter {
         var aIdxs: [Int] = [], bIdxs: [Int] = []
         var i = m, j = n
         while i > 0 && j > 0 {
-            if core(a[i-1]) == core(b[j-1]) {
+            if left[i-1] == right[j-1] {
                 aIdxs.append(i - 1); bIdxs.append(j - 1)
                 i -= 1; j -= 1
             } else if dp[i-1][j] >= dp[i][j-1] {

@@ -57,17 +57,31 @@ final class OllamaManager: ObservableObject {
         .init(id: "mistral:7b",      name: "mistral:7b",       label: "Mistral 7B",   tagline: "Best quality", sizeMB: 4100),
     ]
 
-    func checkStatus(endpoint: String) async {
+    // Both legacy Settings lifecycles call this without a user gesture.
+    // Refresh, Start and successful Pull opt in independently of polish.
+    func checkStatus(endpoint: String, userInitiated: Bool = false) async {
+        guard userInitiated else { return }
+        guard requireLocalEndpoint(endpoint) else { return }
         installStatus = .checking
-        let binFound = Self.binaryPaths.contains { FileManager.default.fileExists(atPath: $0) }
-        guard binFound else { installStatus = .notInstalled; return }
-
-        if await OllamaClient.isReachable(endpoint: endpoint) {
-            installedModels = (try? await OllamaClient.listModels(endpoint: endpoint)) ?? []
+        let status = await OllamaClient.status(endpoint: endpoint)
+        installedModels = status.models
+        if status.reachable {
             installStatus = .running
         } else {
-            installStatus = .stopped
+            let found = Self.binaryPaths.contains { FileManager.default.fileExists(atPath: $0) }
+            installStatus = found ? .stopped : .notInstalled
         }
+    }
+
+    private func requireLocalEndpoint(_ endpoint: String) -> Bool {
+        guard OllamaClient.loopback(endpoint) != nil else {
+            installedModels = []
+            installStatus = .stopped
+            installMessage = "Use a local Ollama endpoint such as http://localhost:11434."
+            return false
+        }
+        installMessage = ""
+        return true
     }
 
     func installOllama() async {
@@ -100,18 +114,21 @@ final class OllamaManager: ObservableObject {
     }
 
     func startServer(endpoint: String) {
+        guard requireLocalEndpoint(endpoint) else { return }
         launchOllamaApp()
         Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            await checkStatus(endpoint: endpoint)
+            await checkStatus(endpoint: endpoint, userInitiated: true)
         }
     }
 
     func pullModel(_ name: String, endpoint: String) {
+        guard requireLocalEndpoint(endpoint) else { return }
         cancelPull(name)
         pullStates[name] = ModelPullState()
 
         pullTasks[name] = Task {
+            guard !Task.isCancelled else { return }
             do {
                 for try await p in OllamaClient.pull(endpoint: endpoint, model: name) {
                     guard !Task.isCancelled else { break }
@@ -134,8 +151,11 @@ final class OllamaManager: ObservableObject {
                     pullStates[name] = ModelPullState(done: false, error: error.localizedDescription)
                 }
             }
+            guard !Task.isCancelled else { return }
             pullTasks.removeValue(forKey: name)
-            installedModels = (try? await OllamaClient.listModels(endpoint: endpoint)) ?? installedModels
+            if pullStates[name]?.done == true {
+                await checkStatus(endpoint: endpoint, userInitiated: true)
+            }
         }
     }
 

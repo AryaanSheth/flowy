@@ -44,10 +44,24 @@ enum PunctuationRewriter {
         Command(words: ["semicolon"],             symbol: ";",    kind: .attach),
     ]
 
-    private static let maxPhraseLength = 2
-
-    static func apply(_ text: String) -> String {
+    static func apply(_ text: String, language: String = "en") -> String {
         guard !text.isEmpty else { return text }
+        let commands: [Command]
+        switch language {
+        case "es":
+            commands = [.init(words: ["coma"], symbol: ",", kind: .attach),
+                        .init(words: ["punto"], symbol: ".", kind: .attach),
+                        .init(words: ["nueva", "línea"], symbol: "\n", kind: .newline)]
+        case "fr":
+            commands = [.init(words: ["virgule"], symbol: ",", kind: .attach),
+                        .init(words: ["point"], symbol: ".", kind: .attach),
+                        .init(words: ["nouvelle", "ligne"], symbol: "\n", kind: .newline)]
+        case "de":
+            commands = [.init(words: ["komma"], symbol: ",", kind: .attach),
+                        .init(words: ["punkt"], symbol: ".", kind: .attach),
+                        .init(words: ["neue", "zeile"], symbol: "\n", kind: .newline)]
+        default: commands = Self.commands
+        }
 
         // Tokenise on whitespace, keeping the raw words. Punctuation already in
         // the text stays attached to its word and is handled as a normal token.
@@ -60,7 +74,7 @@ enum PunctuationRewriter {
         while i < words.count {
             var matched: Command?
             // Try the longest phrase that fits, shrinking down to one word.
-            var span = min(Self.maxPhraseLength, words.count - i)
+            var span = min(2, words.count - i)
             while span >= 1 {
                 let slice = words[i..<(i + span)].map { core($0) }
                 if let cmd = commands.first(where: { $0.words.count == span && $0.words == slice }) {
@@ -74,7 +88,10 @@ enum PunctuationRewriter {
             if let cmd = matched {
                 output = append(output, symbol: cmd.symbol, kind: cmd.kind)
             } else {
-                output = appendWord(output, words[i])
+                if !output.isEmpty && !output.hasSuffix("\n") && !output.hasSuffix(" ") && !output.hasSuffix("(") {
+                    output += " "
+                }
+                output += words[i]
                 i += 1
             }
         }
@@ -94,13 +111,6 @@ enum PunctuationRewriter {
         case .newline, .paragraph:
             return output.trimmedTrailingSpace() + symbol
         }
-    }
-
-    private static func appendWord(_ output: String, _ word: String) -> String {
-        if output.isEmpty || output.hasSuffix("\n") || output.hasSuffix(" ") || output.hasSuffix("(") {
-            return output + word
-        }
-        return output + " " + word
     }
 
     private static func ensureTrailingSpace(_ s: String) -> String {

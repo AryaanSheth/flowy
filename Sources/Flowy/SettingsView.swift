@@ -60,13 +60,16 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var shortcut: RegisteredShortcutState
 
-    @State private var draft: AppConfig
+    @StateObject private var workspace: SettingsWorkspace
+    private var draft: AppConfig {
+        get { workspace.draft }
+        nonmutating set { workspace.draft = newValue }
+    }
     @State private var tab: SettingsPage = .record
     @State private var devices: [AudioInputDevice] = []
-    @State private var dictRows: [DictRow]
-    @State private var testInput  = ""
-    @State private var testOutput = "—"
-    @State private var saveMsg    = ""
+    @State private var testInput = ""
+    @State private var bundleID = ""
+    @State private var ruleMode: DictationMode = .message
     @State private var hoveredHistory: Int? = nil
     @State private var autosaveTask: Task<Void, Never>? = nil
     @StateObject private var ollamaManager = OllamaManager()
@@ -74,8 +77,10 @@ struct SettingsView: View {
     init(model: AppModel, shortcut: RegisteredShortcutState) {
         self.model = model
         self.shortcut = shortcut
-        _draft    = State(initialValue: model.config)
-        _dictRows = State(initialValue: Self.dictRows(from: model.config.dictionary))
+        _workspace = StateObject(wrappedValue: SettingsWorkspace(current: { model.config }, persist: {
+            try model.saveConfig($0)
+            return model.config
+        }))
     }
 
     var body: some View {
@@ -94,15 +99,11 @@ struct SettingsView: View {
             refreshDevices()
             model.refreshPermissions()
         }
-        .task(id: tab) {
-            if tab == .ai { await ollamaManager.checkStatus(endpoint: draft.ollamaEndpoint) }
-        }
         .onReceive(NotificationCenter.default.publisher(for: AppDelegate.flushSettings)) { _ in
             autosaveTask?.cancel()
-            if draft != model.config || collectedDict() != model.config.dictionary { saveDraft() }
+            workspace.flush()
         }
-        .onChange(of: draft)    { _ in scheduleAutosave() }
-        .onChange(of: dictRows) { _ in scheduleAutosave() }
+        .onChange(of: draft) { _ in scheduleAutosave() }
     }
 
     // MARK: – Header
@@ -169,14 +170,20 @@ struct SettingsView: View {
     // MARK: – Footer
     private var footer: some View {
         HStack(spacing: 6) {
-            if let error = saveMsg.isEmpty ? model.lastError : saveMsg {
+            if let error = workspace.message.isEmpty ? model.lastError : workspace.message {
                 Image(systemName: "exclamationmark.circle")
                     .font(.system(size: 10))
                     .foregroundStyle(G.danger)
                 Text(error)
                     .font(.system(size: 11))
                     .foregroundStyle(G.danger)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !workspace.message.isEmpty {
+                    if workspace.hasPendingPreferences {
+                        Button("Retry preferences") { workspace.flush() }
+                    }
+                    Button("Discard & Reload") { workspace.discardAndReload() }
+                }
             }
             Spacer()
         }
@@ -222,8 +229,18 @@ struct SettingsView: View {
             }
             .padding(.bottom, 20)
 
+            DisclosureGroup("Modes and app rules") {
+                ModeSettingsControls(draft: Binding(get: { draft }, set: { next in
+                    let typing = next.customInstruction != draft.customInstruction
+                    draft = next
+                    if !typing { workspace.flush() }
+                }), bundleID: $bundleID, ruleMode: $ruleMode)
+                .padding(.top, 8)
+            }
+            .padding(.bottom, 16)
+
             glassCard {
-                SettingsShortcutEditor(keys: $draft.hotkey, mode: $draft.hotkeyMode,
+                SettingsShortcutEditor(keys: $workspace.draft.hotkey, mode: $workspace.draft.hotkeyMode,
                                        effective: shortcut.effective)
 
                 Divider().padding(.horizontal, 14)
@@ -259,7 +276,7 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Engine") {
-                    Picker("Engine", selection: $draft.recognitionBackend) {
+                    Picker("Engine", selection: $workspace.draft.recognitionBackend) {
                         ForEach(RecognitionBackend.allCases) { backend in
                             Text(backend.title).tag(backend)
                         }
@@ -298,7 +315,7 @@ struct SettingsView: View {
     private var captureTab: some View {
         VStack(alignment: .leading, spacing: 0) {
             tabTitle("Capture")
-            glassCard { SettingsCaptureOptions(draft: $draft) }
+            glassCard { SettingsCaptureOptions(draft: $workspace.draft) }
         }
     }
 
@@ -323,47 +340,12 @@ struct SettingsView: View {
 
     private var dictionaryTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            tabTitle("Dictionary")
-            glassCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(dictRows.indices, id: \.self) { i in
-                        HStack(spacing: 6) {
-                            TextField("heard word or phrase", text: $dictRows[i].key)
-                                .textFieldStyle(GlassField())
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 10)).foregroundStyle(G.faint)
-                            TextField("type as", text: $dictRows[i].value)
-                                .textFieldStyle(GlassField())
-                            Button { dictRows.remove(at: i); runTest() } label: {
-                                Image(systemName: "xmark").font(.system(size: 10))
-                            }.buttonStyle(NudgeBtn())
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        if i < dictRows.count - 1 { Divider().padding(.horizontal, 14) }
-                    }
-                    if dictRows.isEmpty {
-                        Text("No substitutions yet")
-                            .font(.system(size: 12)).foregroundStyle(G.faint)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                    }
-                    Divider().padding(.horizontal, 14)
-                    Button { dictRows.append(DictRow(key: "", value: "")) } label: {
-                        Label("Add term", systemImage: "plus").font(.system(size: 11))
-                    }
-                    .buttonStyle(NudgeBtn())
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Preview").font(.system(size: 11)).foregroundStyle(G.faint)
-                TextField("Type to test…", text: $testInput)
-                    .textFieldStyle(GlassField())
-                    .onChange(of: testInput) { _ in runTest() }
-                Text(testOutput)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(G.dim)
+            SettingsLanguageControls(workspace: workspace)
+            TextField("Preview a spoken phrase", text: $testInput)
+                .textFieldStyle(GlassField())
+            if !testInput.isEmpty {
+                Text(SpokenPhrases(dictionary: draft.dictionary, snippets: draft.snippets).expand(testInput).text)
+                    .textSelection(.enabled)
             }
         }
     }
@@ -377,8 +359,9 @@ struct SettingsView: View {
                     Text("Clear").font(.system(size: 11))
                 }
                 .buttonStyle(NudgeBtn())
-                .disabled(model.history.isEmpty)
+                .disabled(model.history.isEmpty && model.lastTranscript == nil)
             }
+            LatestTranscriptRecovery(result: model.lastTranscript)
             if model.history.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "text.bubble")
@@ -431,7 +414,7 @@ struct SettingsView: View {
 
             glassCard {
                 row("Polish with local model") {
-                    Toggle("", isOn: $draft.ollamaEnabled).labelsHidden().tint(G.teal)
+                    Toggle("", isOn: $workspace.draft.ollamaEnabled).labelsHidden().tint(G.teal)
                 }
 
                 Text("Runs a local Ollama model after transcription and falls back to the original text if polish fails.")
@@ -447,13 +430,9 @@ struct SettingsView: View {
                         Circle()
                             .fill(ollamaStatusColor)
                             .frame(width: 6, height: 6)
-                        Text(ollamaStatusLabel)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(G.dim)
-                        Button { Task { await ollamaManager.checkStatus(endpoint: draft.ollamaEndpoint) } } label: {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 10))
+                        ProviderStatusControl(status: ollamaManager.installStatus) {
+                            await ollamaManager.checkStatus(endpoint: draft.ollamaEndpoint, userInitiated: true)
                         }
-                        .buttonStyle(NudgeBtn())
                         ollamaStatusAction
                     }
                 }
@@ -469,7 +448,7 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Endpoint") {
-                    TextField("http://localhost:11434", text: $draft.ollamaEndpoint)
+                    TextField("http://localhost:11434", text: $workspace.draft.ollamaEndpoint)
                         .textFieldStyle(GlassField())
                         .frame(width: 220)
                 }
@@ -477,7 +456,7 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Model") {
-                    Picker("", selection: $draft.ollamaModel) {
+                    Picker("", selection: $workspace.draft.ollamaModel) {
                         Text(draft.ollamaModel).tag(draft.ollamaModel)
                         ForEach(ollamaManager.installedModels, id: \.self) { model in
                             Text(model).tag(model)
@@ -509,7 +488,7 @@ struct SettingsView: View {
                     Text("Custom prompt")
                         .font(.system(size: 13))
                         .foregroundStyle(G.text)
-                    TextEditor(text: $draft.ollamaPrompt)
+                    TextEditor(text: $workspace.draft.ollamaPrompt)
                         .font(.system(size: 11))
                         .foregroundStyle(G.text)
                         .scrollContentBackground(.hidden)
@@ -550,13 +529,13 @@ struct SettingsView: View {
                 .padding(.bottom, 20)
             glassCard {
                 row("Launch at login") {
-                    Toggle("", isOn: $draft.autostart).labelsHidden().tint(G.teal)
+                    Toggle("", isOn: $workspace.draft.autostart).labelsHidden().tint(G.teal)
                 }
 
                 Divider().padding(.horizontal, 14)
 
                 row("Avoid password fields") {
-                    Toggle("", isOn: $draft.avoidSecureTextFields).labelsHidden().tint(G.teal)
+                    Toggle("", isOn: $workspace.draft.avoidSecureTextFields).labelsHidden().tint(G.teal)
                 }
 
                 Divider().padding(.horizontal, 14)
@@ -673,16 +652,6 @@ struct SettingsView: View {
         .padding(.horizontal, 14)
     }
 
-    private var ollamaStatusLabel: String {
-        switch ollamaManager.installStatus {
-        case .checking:     "checking"
-        case .notInstalled: "not installed"
-        case .stopped:      "stopped"
-        case .running:      "running"
-        case .installing:   "installing"
-        }
-    }
-
     private var ollamaStatusColor: Color {
         switch ollamaManager.installStatus {
         case .running:      G.teal
@@ -795,17 +764,9 @@ struct SettingsView: View {
     // MARK: – Logic
 
     private var outputModeBinding: Binding<OutputMode> {
-        Binding(get: { model.config.outputMode }, set: { mode in
-            guard mode != model.config.outputMode else { return }
-            var next = model.config
-            next.outputMode = mode
-            do {
-                try model.saveConfig(next)
-                draft.outputMode = model.config.outputMode
-                saveMsg = ""
-            } catch {
-                saveMsg = "Delivery unchanged: \(error.localizedDescription)"
-            }
+        Binding(get: { draft.outputMode }, set: { mode in
+            draft.outputMode = mode
+            workspace.flush()
         })
     }
 
@@ -849,48 +810,8 @@ struct SettingsView: View {
         autosaveTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard !Task.isCancelled else { return }
-            // Skip if nothing actually changed (e.g. post-save sync triggered this)
-            guard draft != model.config || collectedDict() != model.config.dictionary else { return }
-            saveDraft()
+            workspace.flush()
         }
-    }
-
-    private func saveDraft() {
-        var c = draft
-        c.dictionary = collectedDict()
-        do {
-            try model.saveConfig(c)
-            saveMsg = ""
-            // Sync draft to the sanitized saved config. This triggers onChange again,
-            // but scheduleAutosave's guard (draft == model.config) will no-op it.
-            draft    = model.config
-            dictRows = Self.dictRows(from: model.config.dictionary)
-            runTest()
-        } catch {
-            saveMsg = error.localizedDescription
-        }
-    }
-
-    private func collectedDict() -> [String: String] {
-        var r: [String: String] = [:]
-        for row in dictRows {
-            let k = row.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let v = row.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !k.isEmpty { r[k] = v }
-        }
-        return r
-    }
-
-    private func runTest() {
-        guard !testInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            testOutput = "—"; return
-        }
-        testOutput = DictionaryRewriter.apply(testInput, dictionary: collectedDict())
-    }
-
-    private static func dictRows(from d: [String: String]) -> [DictRow] {
-        d.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
-         .map { DictRow(key: $0.key, value: $0.value) }
     }
 
     private static var supportedSpeechLocales: [Locale] {
@@ -907,11 +828,4 @@ struct SettingsView: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
     }
-}
-
-// MARK: – DictRow
-private struct DictRow: Identifiable, Equatable {
-    let id = UUID()
-    var key: String
-    var value: String
 }

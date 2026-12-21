@@ -72,13 +72,16 @@ struct LanguageToolsEditor: View {
 
             func issue(in entries: [Entry]) -> Issue? {
                 let key = entry.key.trimmingCharacters(in: .whitespacesAndNewlines)
-                if isEditing && !entries.contains(where: { $0.id == entry.id }) { return .missingEntry }
+                let original = isEditing ? entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) : nil
+                if isEditing && original == nil { return .missingEntry }
                 if key.isEmpty { return .emptyKey }
                 if !key.contains(where: { $0.isLetter || $0.isNumber })
                     || key.unicodeScalars.contains(where: CharacterSet.newlines.contains) {
                     return .invalidKey
                 }
-                if entries.contains(where: {
+                // Only the exact stored replacement key is grandfathered, not a normalized rename.
+                let keepsStoredKey = entry.kind == .replacement && original?.key.utf8.elementsEqual(entry.key.utf8) == true
+                if !keepsStoredKey && entries.contains(where: {
                     $0.kind == entry.kind && $0.id != entry.id && comparisonKey($0.key) == comparisonKey(key)
                 }) { return .duplicateKey }
                 if entry.kind != .vocabulary && entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
