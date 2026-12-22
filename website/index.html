@@ -19,731 +19,168 @@
   <meta name="twitter:image" content="https://tryflowy.co/og-image.png">
   <meta name="twitter:image:alt" content="Flowy — free local dictation for macOS">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700;12..96,800;12..96,900&family=Geist:wght@300;400;500&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="tokens.css">
-
-  <style>
-    /* ── Reset ───────────────────────────────────────── */
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { overflow-x: clip; }
-    html { scroll-padding-top: var(--space-20); }
-    @media (prefers-reduced-motion: no-preference) {
-      html { scroll-behavior: smooth; }
-    }
-
-    body {
-      background-color: var(--color-paper);
-      color: var(--color-ink);
-      font-family: var(--font-body);
-      font-size: var(--text-base);
-      font-weight: 350;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      background:
-        radial-gradient(ellipse 60% 40% at 50% -5%, oklch(68% 0.113 193 / 0.08) 0%, transparent 72%),
-        radial-gradient(ellipse 40% 30% at 92% 100%, oklch(68% 0.113 193 / 0.05) 0%, transparent 60%);
-      pointer-events: none;
-      z-index: 0;
-    }
-
-    a { color: inherit; text-decoration: none; }
-
-    ::-webkit-scrollbar { width: 4px; }
-    ::-webkit-scrollbar-track { background: var(--color-paper); }
-    ::-webkit-scrollbar-thumb { background: var(--color-rule); border-radius: 2px; }
-
-    /* ── Utilities ───────────────────────────────────── */
-    .container { max-width: 1080px; margin: 0 auto; padding: 0 var(--space-6); }
-    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
-
-    /* ══════════════════════════════════════════════════
-       NAV
-    ══════════════════════════════════════════════════ */
-    .nav {
-      position: fixed;
-      top: 0; left: 0; right: 0;
-      z-index: 200;
-      background: var(--color-paper);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: var(--space-6) var(--space-8);
-    }
-
-    .wordmark {
-      font-family: var(--font-display);
-      font-size: var(--text-md);
-      font-weight: 800;
-      color: var(--color-ink);
-      letter-spacing: -0.03em;
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-    }
-    .wordmark-wave { width: 20px; height: 12px; display: inline-block; overflow: hidden; flex-shrink: 0; }
-    .wordmark-wave svg { display: block; }
-
-    .nav-end { display: flex; align-items: center; gap: var(--space-8); }
-
-    .nav-link {
-      font-size: var(--text-sm);
-      font-weight: 400;
-      color: var(--color-ink-2);
-      transition: color var(--dur-base) var(--ease-out);
-      white-space: nowrap;
-    }
-    .nav-link:hover { color: var(--color-ink); }
-    .nav-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; border-radius: 2px; }
-    a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; border-radius: 2px; }
-
-    .nav-cta {
-      font-size: var(--text-sm);
-      font-weight: 500;
-      color: var(--color-accent);
-      transition: opacity var(--dur-base) var(--ease-out);
-      white-space: nowrap;
-    }
-    .nav-cta:hover { opacity: 0.78; }
-    .nav-cta:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; border-radius: 2px; }
-
-
-    /* ══════════════════════════════════════════════════
-       HERO
-    ══════════════════════════════════════════════════ */
-    .hero {
-      position: relative;
-      z-index: 1;
-      min-height: 100svh;
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-end;
-      padding-top: 5rem;
-    }
-
-    .hero-inner { padding: 0 var(--space-8) 0; }
-
-    .hero-eyebrow {
-      font-family: var(--font-mono);
-      font-size: var(--text-xs);
-      font-weight: 400;
-      letter-spacing: 0.18em;
-      text-transform: uppercase;
-      color: var(--color-accent);
-      display: block;
-      margin-bottom: var(--space-6);
-      overflow-wrap: anywhere;
-      min-width: 0;
-    }
-
-    .hero-head {
-      font-family: var(--font-display);
-      font-size: var(--text-display);
-      font-weight: 900;
-      line-height: 0.92;
-      letter-spacing: -0.025em;
-      color: var(--color-ink);
-      overflow-wrap: anywhere;
-      min-width: 0;
-      margin-bottom: var(--space-10);
-    }
-
-    .hero-sub {
-      font-size: var(--text-md);
-      font-weight: 300;
-      color: var(--color-ink-2);
-      max-width: 44ch;
-      line-height: 1.58;
-      margin-bottom: var(--space-10);
-      overflow-wrap: anywhere;
-      min-width: 0;
-    }
-
-    /* ── Hero CTA row ───────────────────────────────── */
-    .hero-actions {
-      display: flex;
-      align-items: center;
-      gap: var(--space-6);
-      flex-wrap: wrap;
-      margin-bottom: var(--space-12);
-    }
-
-    .hero-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--space-3);
-      padding: var(--space-4) var(--space-8);
-      background: var(--color-accent);
-      color: oklch(10% 0.025 220);
-      font-family: var(--font-display);
-      font-size: var(--text-base);
-      font-weight: 800;
-      letter-spacing: -0.01em;
-      border-radius: var(--radius-sm);
-      text-transform: uppercase;
-      cursor: pointer;
-      transition: transform var(--dur-slow) var(--ease-out),
-                  box-shadow var(--dur-slow) var(--ease-out),
-                  opacity var(--dur-base) var(--ease-out);
-      white-space: nowrap;
-    }
-    .hero-btn:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 10px 30px oklch(68% 0.113 193 / 0.3);
-    }
-    .hero-btn:active { transform: translateY(0); }
-    .hero-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; }
-
-    .hero-install {
-      font-size: var(--text-sm);
-      color: var(--color-ink-2);
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
-    .hero-reqs {
-      font-size: var(--text-xs);
-      font-family: var(--font-mono);
-      color: var(--color-ink-3);
-      letter-spacing: 0.04em;
-    }
-
-    /* ── Wave stage ─────────────────────────────────── */
-    .wave-stage {
-      position: relative;
-      width: 100%;
-      height: 80px;
-      overflow: hidden;
-      flex-shrink: 0;
-    }
-    .wave-track {
-      display: flex;
-      width: 200%;
-      animation: wave-scroll 10s linear infinite;
-      will-change: transform;
-    }
-    .wave-track svg { flex: 1 0 50%; display: block; height: 80px; }
-    .wave-path-a { fill: none; stroke: var(--color-accent); stroke-width: 1.5; opacity: 0.9; }
-    .wave-path-b { fill: none; stroke: var(--color-accent); stroke-width: 1; opacity: 0.28; transform: translateY(10px) scaleY(0.7); transform-box: fill-box; }
-
-    @keyframes wave-scroll {
-      from { transform: translateX(0); }
-      to   { transform: translateX(-50%); }
-    }
-    @media (prefers-reduced-motion: reduce) { .wave-track { animation: none; } }
-
-
-    /* ══════════════════════════════════════════════════
-       RULE
-    ══════════════════════════════════════════════════ */
-    .rule-thick { border: none; border-top: 1px solid var(--color-rule); position: relative; z-index: 1; }
-
-
-    /* ══════════════════════════════════════════════════
-       ASSERTIONS
-    ══════════════════════════════════════════════════ */
-    .assertions {
-      position: relative;
-      z-index: 1;
-      background: var(--color-paper-2);
-      border-bottom: 1px solid var(--color-rule);
-    }
-    .assertions-grid { display: grid; grid-template-columns: repeat(3, 1fr); }
-    .assertion { padding: var(--space-12) var(--space-8); border-right: 1px solid var(--color-rule); }
-    .assertion:last-child { border-right: none; }
-    .assertion-label { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-accent); display: block; margin-bottom: var(--space-4); }
-    .assertion-text { font-family: var(--font-display); font-size: var(--text-2xl); font-weight: 800; line-height: 1.08; letter-spacing: -0.03em; color: var(--color-ink); overflow-wrap: anywhere; min-width: 0; }
-    .assertion-sub { margin-top: var(--space-3); font-size: var(--text-sm); color: var(--color-ink-2); font-weight: 300; line-height: 1.55; }
-
-
-    /* ══════════════════════════════════════════════════
-       FEATURES
-    ══════════════════════════════════════════════════ */
-    .features {
-      position: relative;
-      z-index: 1;
-      padding: clamp(4rem, 8vw, 7rem) 0;
-      background: var(--color-paper);
-      border-bottom: 1px solid var(--color-rule);
-    }
-    .feat-header { margin-bottom: var(--space-12); }
-    .feat-eyebrow { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-accent); display: block; margin-bottom: var(--space-4); }
-    .feat-title { font-family: var(--font-display); font-size: var(--text-display-s); font-weight: 900; letter-spacing: -0.04em; line-height: 1.04; color: var(--color-ink); overflow-wrap: anywhere; min-width: 0; }
-    .feat-list { list-style: none; border-top: 1px solid var(--color-rule); }
-    .feat-item { display: grid; grid-template-columns: 14rem 1fr; gap: var(--space-8); align-items: baseline; padding: var(--space-6) 0; border-bottom: 1px solid var(--color-rule); transition: background var(--dur-base) var(--ease-out); }
-    .feat-item:hover { background: oklch(68% 0.113 193 / 0.04); margin: 0 calc(var(--space-6) * -1); padding-left: var(--space-6); padding-right: var(--space-6); }
-    .feat-name { font-family: var(--font-display); font-size: var(--text-md); font-weight: 700; color: var(--color-ink); letter-spacing: -0.02em; overflow-wrap: anywhere; min-width: 0; }
-    .feat-desc { font-size: var(--text-base); color: var(--color-ink-2); font-weight: 300; line-height: 1.58; overflow-wrap: anywhere; min-width: 0; }
-    .feat-tag { display: inline-block; margin-top: var(--space-2); padding: 2px 8px; border: 1px solid var(--color-rule-2); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: calc(var(--text-xs) * 0.9); letter-spacing: 0.06em; color: var(--color-accent); }
-
-
-    /* ══════════════════════════════════════════════════
-       INSTALL STEPS — expanded 4-step install flow
-    ══════════════════════════════════════════════════ */
-    .steps {
-      position: relative;
-      z-index: 1;
-      padding: clamp(4rem, 8vw, 7rem) 0;
-      background: var(--color-paper-2);
-      border-bottom: 1px solid var(--color-rule);
-    }
-    .steps-header { margin-bottom: var(--space-12); }
-    .steps-eyebrow { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-accent); display: block; margin-bottom: var(--space-4); }
-    .steps-title { font-family: var(--font-display); font-size: var(--text-display-s); font-weight: 900; letter-spacing: -0.04em; line-height: 1.04; color: var(--color-ink); overflow-wrap: anywhere; min-width: 0; }
-
-    .steps-grid {
-      list-style: none;
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 1px;
-      background: var(--color-rule);
-      border: 1px solid var(--color-rule);
-      border-radius: var(--radius-lg);
-      overflow: hidden;
-    }
-
-    .step { background: var(--color-paper); padding: var(--space-10) var(--space-8); }
-
-    .step-num {
-      font-family: var(--font-display);
-      font-size: clamp(3rem, 6vw, 4.5rem);
-      font-weight: 900;
-      line-height: 0.9;
-      letter-spacing: -0.05em;
-      color: var(--color-ink-3);
-      margin-bottom: var(--space-8);
-    }
-
-    .step h3 { font-family: var(--font-display); font-size: var(--text-md); font-weight: 700; color: var(--color-ink); letter-spacing: -0.02em; margin-bottom: var(--space-3); overflow-wrap: anywhere; min-width: 0; }
-    .step p { font-size: var(--text-sm); color: var(--color-ink-2); font-weight: 300; line-height: 1.62; overflow-wrap: anywhere; min-width: 0; }
-
-    .step-badge {
-      display: inline-flex;
-      align-items: center;
-      margin-top: var(--space-6);
-      padding: 4px 10px;
-      border: 1px solid var(--color-rule-2);
-      border-radius: var(--radius-sm);
-      font-family: var(--font-mono);
-      font-size: var(--text-xs);
-      letter-spacing: 0.06em;
-      color: var(--color-accent);
-    }
-
-    /* Gatekeeper callout inside step */
-    .step-callout {
-      margin-top: var(--space-6);
-      padding: var(--space-4) var(--space-5);
-      background: oklch(68% 0.113 193 / 0.07);
-      border: 1px solid oklch(68% 0.113 193 / 0.18);
-      border-radius: var(--radius-md);
-      font-size: var(--text-sm);
-      color: var(--color-ink-2);
-      line-height: 1.55;
-    }
-    .step-callout strong { color: var(--color-accent); font-weight: 500; }
-
-
-    /* ══════════════════════════════════════════════════
-       CTA — full-bleed teal
-    ══════════════════════════════════════════════════ */
-    .cta {
-      position: relative;
-      z-index: 1;
-      background: var(--color-cta-bg);
-      padding: clamp(5rem, 10vw, 8rem) 0;
-      overflow: hidden;
-    }
-
-    .cta-wave { position: absolute; bottom: 0; left: 0; right: 0; height: 60px; overflow: hidden; opacity: 0.12; }
-    .cta-wave-track { display: flex; width: 200%; animation: wave-scroll 12s linear infinite reverse; }
-    .cta-wave-track svg { flex: 1 0 50%; display: block; height: 60px; }
-    .cta-wave-path { fill: var(--color-cta-ink); }
-    @media (prefers-reduced-motion: reduce) { .cta-wave-track { animation: none; } }
-
-    .cta-inner { position: relative; z-index: 1; }
-
-    .cta-eyebrow { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.18em; text-transform: uppercase; color: oklch(16% 0.025 220 / 0.5); display: block; margin-bottom: var(--space-4); }
-
-    .cta-head {
-      font-family: var(--font-display);
-      font-size: clamp(3.5rem, 12vw, 8rem);
-      font-weight: 900;
-      line-height: 0.92;
-      letter-spacing: -0.05em;
-      text-transform: uppercase;
-      color: var(--color-cta-ink);
-      margin-bottom: var(--space-8);
-      overflow-wrap: anywhere;
-      min-width: 0;
-    }
-
-    .cta-sub { font-size: var(--text-base); color: oklch(16% 0.025 220 / 0.62); margin-bottom: var(--space-8); font-weight: 400; overflow-wrap: anywhere; min-width: 0; }
-
-    /* Version badge in CTA */
-    .cta-version {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--space-2);
-      margin-bottom: var(--space-10);
-      padding: 5px 12px;
-      background: oklch(16% 0.025 220 / 0.12);
-      border: 1px solid oklch(16% 0.025 220 / 0.2);
-      border-radius: var(--radius-pill);
-      font-family: var(--font-mono);
-      font-size: var(--text-xs);
-      color: oklch(16% 0.025 220 / 0.7);
-      letter-spacing: 0.06em;
-    }
-    .cta-version-dot { width: 6px; height: 6px; border-radius: 50%; background: oklch(16% 0.025 220 / 0.5); flex-shrink: 0; }
-
-    .cta-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: var(--space-3);
-      padding: var(--space-5) var(--space-10);
-      max-width: 100%;
-      background: var(--color-cta-ink);
-      color: var(--color-cta-bg);
-      font-family: var(--font-display);
-      font-size: clamp(1rem, 2vw, var(--text-lg));
-      font-weight: 800;
-      letter-spacing: 0;
-      line-height: 1;
-      border: none;
-      cursor: pointer;
-      border-radius: var(--radius-sm);
-      text-transform: uppercase;
-      text-align: center;
-      overflow-wrap: anywhere;
-      transition: transform var(--dur-slow) var(--ease-out),
-                  box-shadow var(--dur-slow) var(--ease-out);
-    }
-    .cta-btn svg { flex: 0 0 auto; }
-    .cta-btn:hover { transform: translateY(-3px); box-shadow: 0 14px 40px oklch(10% 0.025 220 / 0.35); }
-    .cta-btn:focus-visible { outline: 2px solid var(--color-cta-ink); outline-offset: 4px; }
-    .cta-btn:active { transform: translateY(0); }
-
-    .cta-actions { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; margin-bottom: var(--space-6); }
-
-    .cta-secondary {
-      font-size: var(--text-sm);
-      color: var(--color-cta-ink);
-      text-decoration: underline;
-      text-decoration-color: oklch(16% 0.025 220 / 0.25);
-      text-underline-offset: 3px;
-      transition: color var(--dur-base) var(--ease-out);
-    }
-    .cta-secondary:hover { color: oklch(16% 0.025 220 / 0.8); }
-    .cta-secondary:focus-visible { outline-color: var(--color-cta-ink); }
-
-    .cta-note { display: block; font-size: var(--text-xs); font-family: var(--font-mono); color: oklch(16% 0.025 220 / 0.42); letter-spacing: 0.06em; }
-
-
-    /* ══════════════════════════════════════════════════
-       FOOTER
-    ══════════════════════════════════════════════════ */
-    .foot { position: relative; z-index: 1; background: var(--color-paper); border-top: 1px solid var(--color-rule); padding: var(--space-8) 0; }
-    .foot-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); }
-    .foot-left { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; }
-    .foot-wordmark { font-family: var(--font-display); font-size: var(--text-sm); font-weight: 800; letter-spacing: -0.03em; color: var(--color-ink-2); }
-    .foot-tagline { font-size: var(--text-xs); color: var(--color-ink-3); letter-spacing: 0.03em; }
-    .foot-links { display: flex; gap: var(--space-6); list-style: none; flex-wrap: wrap; }
-    .foot-links a { font-size: var(--text-xs); color: var(--color-ink-3); letter-spacing: 0.03em; transition: color var(--dur-base) var(--ease-out); }
-    .foot-links a:hover { color: var(--color-ink-2); }
-    .foot-links a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: 2px; }
-
-
-    /* ══════════════════════════════════════════════════
-       RESPONSIVE
-    ══════════════════════════════════════════════════ */
-    @media (max-width: 1024px) {
-      .steps-grid { grid-template-columns: repeat(2, 1fr); }
-    }
-
-    @media (max-width: 860px) {
-      .assertions-grid { grid-template-columns: 1fr; }
-      .assertion { border-right: none; border-bottom: 1px solid var(--color-rule); }
-      .assertion:last-child { border-bottom: none; }
-      .feat-item { grid-template-columns: 1fr; gap: var(--space-3); }
-      .steps-grid { grid-template-columns: 1fr; }
-    }
-
-    @media (max-width: 640px) {
-      .nav { padding: var(--space-4) var(--space-6); }
-      .nav-end { gap: var(--space-4); }
-      .nav-link:not([href="#install"]) { display: none; }
-      .nav a { display: flex; align-items: center; min-height: 44px; }
-      .hero-inner { padding: 0 var(--space-6) 0; }
-      .hero-head { letter-spacing: -0.04em; }
-      .hero { min-height: auto; padding-top: 7rem; }
-      .hero-btn { width: 100%; justify-content: center; }
-      .cta-btn { width: 100%; padding: var(--space-5) var(--space-6); }
-      .foot-inner { flex-direction: column; align-items: flex-start; }
-    }
-
-    @media (max-width: 414px) {
-      .hero-head { letter-spacing: -0.035em; }
-      .assertions-grid, .steps-grid { grid-template-columns: 1fr; }
-    }
-  </style>
+  <link rel="stylesheet" href="tokens.css?tidal">
 </head>
-
 <body id="top">
-
-<!-- ══ NAV ════════════════════════════════════════════ -->
-<header role="banner">
-  <nav class="nav" aria-label="Main navigation">
-      <a href="#top" class="wordmark" aria-label="Flowy home">
-      <span class="wordmark-wave" aria-hidden="true">
-        <svg viewBox="0 0 20 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M0,6 C2.5,2 5,10 7.5,6 C10,2 12.5,10 15,6 C17.5,2 18.5,8 20,6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a href="#top" class="brand">
+        <svg width="34" height="22" viewBox="0 0 34 22" fill="none" aria-hidden="true">
+          <path d="M1 11C5 11 5 8 7 8S10 16 12 16S14 2 17 2S19 20 22 20S24 7 27 7S29 11 33 11" stroke="#70f0d7" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>Flowy
+      </a>
+      <div class="links">
+        <a href="#demo">Demo</a>
+        <a class="wide" href="#what-it-does">Features</a>
+        <a href="#install">Install</a>
+        <a class="wide" href="https://github.com/AryaanSheth/flowy">GitHub</a>
+        <a class="nav-download" href="#download">Download</a>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="current" aria-hidden="true">
+        <div class="swell"></div>
+        <div class="undertow"></div>
+      </div>
+      <button type="button" class="motion" aria-label="Pause wave animation" title="Pause wave animation" hidden>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path class="pause" d="M4 3h3v10H4zM9 3h3v10H9z"/>
+          <path class="play" d="M4 2l10 6-10 6z"/>
         </svg>
-      </span>
-      flowy
-    </a>
-    <div class="nav-end">
-      <a href="#what-it-does" class="nav-link">what it does</a>
-      <a href="#install" class="nav-link">install</a>
-      <a href="https://github.com/AryaanSheth/flowy" target="_blank" rel="noopener" class="nav-link">github ↗</a>
-      <a href="#download" class="nav-cta">↓ download</a>
-    </div>
-  </nav>
-</header>
-
-
-<!-- ══ HERO ═══════════════════════════════════════════ -->
-<section class="hero" aria-labelledby="hero-heading">
-  <div class="hero-inner">
-    <span class="hero-eyebrow">Flowy · on-device · open source</span>
-
-    <h1 id="hero-heading" class="hero-head">Free dictation <br>for Mac.</h1>
-
-    <p class="hero-sub">
-      Hold ⌥ Space and speak. Release to get your text. Paste from the clipboard or give Flowy Accessibility access to type into your app.
-    </p>
-
-    <div class="hero-actions">
-      <a href="https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg"
-         class="hero-btn"
-         aria-label="Download the latest Flowy macOS disk image">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3v13M5 16l7 7 7-7"/></svg>
-        Download .dmg
-      </a>
-      <a class="hero-install" href="#install">First-open instructions →</a>
-    </div>
-
-    <p class="hero-reqs">macOS 13 Ventura or later · Apple Silicon · Optional Whisper model download</p>
-  </div>
-
-  <div class="wave-stage" aria-hidden="true">
-    <div class="wave-track">
-      <svg viewBox="0 0 1440 80" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-        <path class="wave-path-a" d="M0,40 C33,20 87,20 120,40 C153,60 207,60 240,40 C273,20 327,20 360,40 C393,60 447,60 480,40 C513,20 567,20 600,40 C633,60 687,60 720,40 C753,20 807,20 840,40 C873,60 927,60 960,40 C993,20 1047,20 1080,40 C1113,60 1167,60 1200,40 C1233,20 1287,20 1320,40 C1353,60 1407,60 1440,40"/>
-        <path class="wave-path-b" d="M0,40 C33,20 87,20 120,40 C153,60 207,60 240,40 C273,20 327,20 360,40 C393,60 447,60 480,40 C513,20 567,20 600,40 C633,60 687,60 720,40 C753,20 807,20 840,40 C873,60 927,60 960,40 C993,20 1047,20 1080,40 C1113,60 1167,60 1200,40 C1233,20 1287,20 1320,40 C1353,60 1407,60 1440,40"/>
-      </svg>
-      <svg viewBox="0 0 1440 80" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <path class="wave-path-a" d="M0,40 C33,20 87,20 120,40 C153,60 207,60 240,40 C273,20 327,20 360,40 C393,60 447,60 480,40 C513,20 567,20 600,40 C633,60 687,60 720,40 C753,20 807,20 840,40 C873,60 927,60 960,40 C993,20 1047,20 1080,40 C1113,60 1167,60 1200,40 C1233,20 1287,20 1320,40 C1353,60 1407,60 1440,40"/>
-        <path class="wave-path-b" d="M0,40 C33,20 87,20 120,40 C153,60 207,60 240,40 C273,20 327,20 360,40 C393,60 447,60 480,40 C513,20 567,20 600,40 C633,60 687,60 720,40 C753,20 807,20 840,40 C873,60 927,60 960,40 C993,20 1047,20 1080,40 C1113,60 1167,60 1200,40 C1233,20 1287,20 1320,40 C1353,60 1407,60 1440,40"/>
-      </svg>
-    </div>
-  </div>
-</section>
-
-
-<hr class="rule-thick">
-
-
-<!-- ══ ASSERTIONS ════════════════════════════════════ -->
-<section class="assertions" aria-label="Core claims">
-  <div class="assertions-grid">
-    <div class="assertion">
-      <span class="assertion-label">privacy</span>
-      <p class="assertion-text">On-device<br>by default.</p>
-      <p class="assertion-sub">Apple speech recognition runs on-device where supported. Whisper is an optional model download. No account or subscription.</p>
-    </div>
-    <div class="assertion">
-      <span class="assertion-label">engine</span>
-      <p class="assertion-text">Choose your<br>engine.</p>
-      <p class="assertion-sub">Apple recognition is ready without a Flowy model download. Optional Whisper downloads its model on first use and uses more storage.</p>
-    </div>
-    <div class="assertion">
-      <span class="assertion-label">cost</span>
-      <p class="assertion-text">Free.<br>Always.</p>
-      <p class="assertion-sub">MIT license, open source. No tier that removes features. No catch.</p>
-    </div>
-  </div>
-</section>
-
-
-<!-- ══ FEATURES ══════════════════════════════════════ -->
-<section class="features" id="what-it-does" aria-labelledby="feat-heading">
-  <div class="container">
-    <header class="feat-header">
-      <span class="feat-eyebrow">capabilities</span>
-      <h2 id="feat-heading" class="feat-title">What it does</h2>
-    </header>
-
-    <ul class="feat-list" role="list">
-      <li class="feat-item">
-        <span class="feat-name">Push-to-talk</span>
-        <span class="feat-desc">
-          Hold your hotkey to dictate and release to finish. Flowy copies the text by default and tries to type it into the focused field with Accessibility access. Optional live streaming uses the Apple engine.
-          <span class="feat-tag">stable in 1.0</span>
-        </span>
-      </li>
-      <li class="feat-item">
-        <span class="feat-name">Voice punctuation</span>
-        <span class="feat-desc">
-          Say period, comma, new line, or new paragraph and Flowy inserts the matching punctuation or line break.
-        </span>
-      </li>
-      <li class="feat-item">
-        <span class="feat-name">Native recognition</span>
-        <span class="feat-desc">
-          Apple SFSpeechRecognizer is the default and needs no Flowy model download. On-device availability varies by language and macOS.
-          <span class="feat-tag">on-device by default</span>
-        </span>
-      </li>
-      <li class="feat-item">
-        <span class="feat-name">Guided setup</span>
-        <span class="feat-desc">
-          Dictation needs Microphone access. The Apple engine also needs Speech Recognition access. Accessibility is optional for typing into other apps.
-        </span>
-      </li>
-      <li class="feat-item">
-        <span class="feat-name">Custom dictionary</span>
-        <span class="feat-desc">
-          Word substitutions applied after every transcription. Teach Flowy your names, abbreviations, and jargon.
-          Test them live in the settings panel.
-        </span>
-      </li>
-      <li class="feat-item">
-        <span class="feat-name">Menu bar</span>
-        <span class="feat-desc">
-          Flowy lives in your menu bar. You can set it to launch at login.
-        </span>
-      </li>
-    </ul>
-  </div>
-</section>
-
-
-<!-- ══ INSTALL STEPS ══════════════════════════════════ -->
-<section class="steps" id="install" aria-labelledby="steps-heading">
-  <div class="container">
-    <header class="steps-header">
-      <span class="steps-eyebrow">getting started</span>
-      <h2 id="steps-heading" class="steps-title">Up in four steps</h2>
-    </header>
-
-    <ol class="steps-grid" role="list">
-
-      <li class="step">
-        <div class="step-num" aria-hidden="true">01</div>
-        <h3>Download</h3>
-        <p>Open the downloaded <code>.dmg</code> disk image. Drag Flowy into your Applications folder.</p>
-      </li>
-
-      <li class="step">
-        <div class="step-num" aria-hidden="true">02</div>
-        <h3>Open it</h3>
-        <p>If macOS says it cannot verify Flowy, check that you downloaded it from the Flowy release page.</p>
-        <div class="step-callout">
-          In System Settings → Privacy &amp; Security, choose <strong>Open Anyway</strong> for Flowy only if macOS offers it and you trust the download.
+      </button>
+      <div class="wrap">
+        <h1 id="headline">Free dictation<br><span>for Mac.</span></h1>
+        <p class="lead">Hold <kbd aria-label="Option Space">⌥ Space</kbd> and speak. Release to copy your words or let Flowy type them into your app.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg">
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          Download for Mac
+        </a>
+          <a class="watch" href="#demo">
+            <svg aria-hidden="true" width="14" height="16" viewBox="0 0 14 16"><path fill="currentColor" d="M1 1v14l12-7z"/></svg>
+            Watch demo
+          </a>
         </div>
-      </li>
+        <p class="fine">Apple silicon · macOS 13 Ventura or later <span class="divider">·</span> <a href="#install">First-open instructions</a></p>
+      </div>
+    </section>
 
-      <li class="step">
-        <div class="step-num" aria-hidden="true">03</div>
-        <h3>Grant permissions</h3>
-        <p>Allow Microphone to dictate and Speech Recognition if you use the Apple engine. Accessibility enables direct typing. Without it, paste from the clipboard.</p>
-        <span class="step-badge">grant only what you use</span>
-      </li>
+    <section id="demo" class="wrap" aria-label="Flowy demo">
+      <p class="label" id="preview">Development preview · Silent demo</p>
+      <video width="1280" height="720" controls muted playsinline preload="metadata"
+             aria-labelledby="preview" aria-describedby="preview-note" poster="assets/poster.jpg">
+        <source src="assets/demo.mp4" type="video/mp4">
+        <track default kind="captions" src="assets/demo.vtt" srclang="en" label="English">
+        <a href="assets/demo.mp4">Download the walkthrough (MP4)</a>
+      </video>
+      <p id="preview-note" class="fine">This walkthrough uses native screenshots. The interface differs from v1.2.1.</p>
+      <details>
+        <summary>Read the transcript</summary>
+        <div id="transcript">
+          <p><a href="assets/demo.vtt">English transcript with timestamps (WebVTT)</a></p>
+        </div>
+      </details>
+      <script>
+        const motion = document.querySelector('.motion');
+        const current = document.querySelector('.current');
+        motion.addEventListener('click', () => {
+          const paused = current.classList.toggle('paused');
+          const label = paused ? 'Play wave animation' : 'Pause wave animation';
+          motion.setAttribute('aria-label', label);
+          motion.title = label;
+        });
+        motion.hidden = false;
+        current.classList.add('flowing');
 
-      <li class="step">
-        <div class="step-num" aria-hidden="true">04</div>
-        <h3>Dictate</h3>
-        <p>Click in a text field. Hold your hotkey, speak, then release for the final text.</p>
-        <span class="step-badge">⌥ Space</span>
-      </li>
+        const captions = document.querySelector('#demo track');
+        const player = captions.closest('video');
+        document.querySelector('.watch').addEventListener('click', event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          player.focus({ preventScroll: true });
+          player.play().catch(() => player.focus());
+        });
+        function showTranscript() {
+          const cues = captions.track.cues;
+          if (!cues?.length) return;
+          document.getElementById('transcript').replaceChildren(...Array.from(cues, cue => {
+            const paragraph = document.createElement('p');
+            paragraph.textContent = cue.getCueAsHTML().textContent;
+            return paragraph;
+          }));
+        }
+        if (captions.readyState === HTMLTrackElement.LOADED) showTranscript();
+        else captions.addEventListener('load', showTranscript, { once: true });
+      </script>
+    </section>
 
-    </ol>
-  </div>
-</section>
+    <section class="split wrap" id="what-it-does" aria-labelledby="features">
+      <div>
+        <p class="label">Flowy v1.2.1</p>
+        <h2 id="features">How it works</h2>
+        <h3>Speak into any text field</h3>
+        <p>Flowy lives in the menu bar. It copies your text by default. With Accessibility access, it can type directly into the focused field.</p>
+        <h3>Say the punctuation</h3>
+        <p>Say “comma,” “period,” or “new paragraph” as you go. Add names and abbreviations to your custom dictionary.</p>
+        <h3>Choose a speech engine</h3>
+        <p>Apple speech recognition supports live text and runs on device where your language and macOS version allow it. Optional local Whisper downloads a model of about 150 MB on first use.</p>
+      </div>
+      <figure>
+        <a href="assets/Dictation.png">
+          <img loading="lazy" src="assets/Dictation.png" width="1560" height="1200" alt="Enlarge Flowy’s development preview of Dictation settings, showing shortcut, delivery and engine choices">
+        </a>
+        <figcaption>Dictation settings · Development preview</figcaption>
+      </figure>
+    </section>
 
+    <section class="split wrap" id="install" aria-labelledby="setup">
+      <div>
+        <p class="label">First-open instructions</p>
+        <h2 id="setup">Set up Flowy</h2>
+      </div>
+      <ol>
+        <li>
+          <h3>Install the app</h3>
+          <p>Open the downloaded <code>Flowy.dmg</code> disk image. Drag Flowy into your Applications folder.</p>
+        </li>
+        <li>
+          <h3>Open Flowy</h3>
+          <p>If macOS says it cannot verify Flowy, check that you downloaded it from the <a href="https://github.com/AryaanSheth/flowy/releases">Flowy release page</a>. In System Settings → Privacy &amp; Security, choose <strong>Open Anyway</strong> for Flowy only if macOS offers it and you trust the download.</p>
+        </li>
+        <li>
+          <h3>Grant permissions</h3>
+          <p>Allow Microphone to dictate and Speech Recognition if you use the Apple engine. Accessibility enables direct typing. Without it, paste from the clipboard.</p>
+        </li>
+        <li>
+          <h3>Dictate</h3>
+          <p>Click in a text field. Hold <kbd>⌥ Space</kbd> (Option + Space), speak, then release for the final text.</p>
+        </li>
+      </ol>
+    </section>
 
-<!-- ══ CTA ════════════════════════════════════════════ -->
-<section class="cta" id="download" aria-labelledby="cta-heading">
-  <div class="cta-wave" aria-hidden="true">
-    <div class="cta-wave-track">
-      <svg viewBox="0 0 1440 60" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-        <path class="cta-wave-path" d="M0,30 C33,15 87,15 120,30 C153,45 207,45 240,30 C273,15 327,15 360,30 C393,45 447,45 480,30 C513,15 567,15 600,30 C633,45 687,45 720,30 C753,15 807,15 840,30 C873,45 927,45 960,30 C993,15 1047,15 1080,30 C1113,45 1167,45 1200,30 C1233,15 1287,15 1320,30 C1353,45 1407,45 1440,30 L1440,60 L0,60 Z"/>
-      </svg>
-      <svg viewBox="0 0 1440 60" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <path class="cta-wave-path" d="M0,30 C33,15 87,15 120,30 C153,45 207,45 240,30 C273,15 327,15 360,30 C393,45 447,45 480,30 C513,15 567,15 600,30 C633,45 687,45 720,30 C753,15 807,15 840,30 C873,45 927,45 960,30 C993,15 1047,15 1080,30 C1113,45 1167,45 1200,30 C1233,15 1287,15 1320,30 C1353,45 1407,45 1440,30 L1440,60 L0,60 Z"/>
-      </svg>
+    <section id="download" aria-labelledby="get">
+      <div class="wrap">
+        <h2 id="get">Get Flowy for Mac</h2>
+        <p>Free and open source. No account, subscription or telemetry.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg">
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          Download for Mac
+        </a>
+        </div>
+        <p class="fine">Apple silicon · macOS 13 Ventura or later</p>
+        <p class="fine"><a href="releases/1.2.1.html">v1.2.1 release notes</a> <a href="#install">First-open instructions</a></p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>© 2026 Flowy · MIT License</span>
+    <div class="links">
+      <a href="https://github.com/AryaanSheth/flowy">GitHub</a>
+      <a href="https://github.com/AryaanSheth/flowy/releases">Releases</a>
+      <a href="https://github.com/AryaanSheth/flowy/issues">Issues</a>
     </div>
-  </div>
-
-  <div class="container cta-inner">
-    <span class="cta-eyebrow" aria-hidden="true">get it</span>
-
-    <h2 id="cta-heading" class="cta-head">
-      Get Flowy.<br>Free. Always.
-    </h2>
-
-    <p class="cta-sub">macOS 13 Ventura or later · Apple Silicon</p>
-
-    <div class="cta-version">
-      <span class="cta-version-dot" aria-hidden="true"></span>
-      Latest release
-    </div>
-
-    <div class="cta-actions">
-      <a href="https://github.com/AryaanSheth/flowy/releases/latest/download/Flowy.dmg"
-         class="cta-btn"
-         aria-label="Download the latest Flowy macOS disk image">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3v13M5 16l7 7 7-7"/></svg>
-        Download .dmg
-      </a>
-      <a href="releases/1.2.1.html"
-         class="cta-secondary">
-        View v1.2.1 release notes ↗
-      </a>
-      <a href="#install" class="cta-secondary">First-open instructions →</a>
-    </div>
-
-    <span class="cta-note">
-      MIT License · open source · no telemetry · no subscription
-    </span>
-  </div>
-</section>
-
-
-<!-- ══ FOOTER ════════════════════════════════════════ -->
-<footer class="foot">
-  <div class="container foot-inner">
-    <div class="foot-left">
-      <span class="foot-wordmark">flowy</span>
-      <span class="foot-tagline">Local speech-to-text · MIT License · © 2026</span>
-    </div>
-    <ul class="foot-links" role="list">
-      <li><a href="https://github.com/AryaanSheth/flowy" target="_blank" rel="noopener">github</a></li>
-      <li><a href="https://github.com/AryaanSheth/flowy/releases" target="_blank" rel="noopener">releases</a></li>
-      <li><a href="https://github.com/AryaanSheth/flowy/issues" target="_blank" rel="noopener">issues</a></li>
-    </ul>
-  </div>
-</footer>
-
-
+  </footer>
 </body>
 </html>
