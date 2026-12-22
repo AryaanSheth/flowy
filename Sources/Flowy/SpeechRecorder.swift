@@ -153,7 +153,7 @@ final class SpeechRecorder {
             renew(generation)
             if !completed.isEmpty { partial?(completed) }
         } else if final {
-            let emptyFinal = !usable && completed.isEmpty && previousWindow.isEmpty && bestText.count <= 96
+            let emptyFinal = !usable && renew == nil && completed.isEmpty && previousWindow.isEmpty && bestText.count <= 96
             finish(.success(emptyFinal ? "" : transcript))
         } else if let error {
             finish(stopping && !transcript.isEmpty ? .success(transcript) : .failure(error))

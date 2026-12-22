@@ -5,6 +5,19 @@ import XCTest
 
 final class SessionDeliveryTests: XCTestCase {
     @MainActor
+    func testManualStopKeepsPartialWhenContinuousRecognizerReturnsEmptyFinal() async {
+        let recorder = SpeechRecorder()
+        var result: String?
+        let generation = recorder.begin(renew: { _ in XCTFail("Must not restart after explicit stop") }) {
+            result = try? $0.get()
+        }
+        recorder.receive("my remaining words", final: false, generation: generation)
+        recorder.stop()
+        recorder.receive("", final: true, generation: generation)
+        XCTAssertEqual(result, "my remaining words")
+    }
+
+    @MainActor
     func testRecognitionBoundariesDoNotStopCaptureOrLosePriorSegments() async throws {
         let recorder = SpeechRecorder()
         var ids = [Int]()
