@@ -118,11 +118,12 @@ struct SetupPresentation: View {
     private var welcome: some View {
         VStack(spacing: 0) {
             FloweyDesign.TidalWave()
-                .frame(minHeight: 120, maxHeight: 280)
+                .frame(minHeight: 120, maxHeight: 258)
+                .padding(.bottom, 12)
             Text("Welcome to Flowy")
                 .font(.system(size: 36, weight: .bold))
                 .foregroundStyle(.white)
-                .tracking(-1)
+                .tracking(-1.1)
                 .accessibilityAddTraits(.isHeader)
             Text("Speak naturally. Flowy turns your words\ninto text on your Mac.")
                 .font(.system(size: 17))
@@ -139,17 +140,17 @@ struct SetupPresentation: View {
                 }
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Color.black)
-                .frame(width: 204, height: 46)
-                .background(Instrument.turquoise, in: RoundedRectangle(cornerRadius: 13))
+                .frame(width: 232, height: 46)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FloweyDesign.PrimaryActionStyle(large: true))
             .keyboardShortcut(.defaultAction)
             .padding(.top, 32)
             Button(laterControl.title) { laterControl.activate(onAction) }
                 .keyboardShortcut(.cancelAction)
                 .buttonStyle(.plain)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.77))
                 .padding(.vertical, 16)
             Spacer(minLength: 20)
         }
@@ -162,15 +163,15 @@ struct SetupPresentation: View {
     private var guidedSteps: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.related) {
-                Text("Flowy").font(FloweyDesign.TypeStyle.heading)
+                Text("Flowy").font(.system(size: 18, weight: .bold, design: .rounded))
                 Spacer(minLength: Space.inset)
                 Text("Step \(step.position) of 4 · \(step.name)")
                     .font(FloweyDesign.TypeStyle.compact)
                     .foregroundStyle(ink.caption)
                 HStack(spacing: Space.tight) {
                     ForEach(1...4, id: \.self) { index in
-                        ink.cell(activeFill: index == step.position ? ink.signal : nil)
-                            .frame(width: 12, height: 3)
+                        ink.cell(activeFill: index <= step.position ? ink.signal : nil)
+                            .frame(width: index == step.position ? 20 : 9, height: 4)
                     }
                 }
                 .accessibilityHidden(true)
@@ -313,7 +314,7 @@ struct SetupPresentation: View {
 
     private func heading(_ title: LocalizedStringKey, _ description: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: Space.tight) {
-            Text(title).font(FloweyDesign.TypeStyle.title).accessibilityAddTraits(.isHeader)
+            Text(title).font(.system(size: 25, weight: .semibold)).tracking(-0.65).accessibilityAddTraits(.isHeader)
             Text(description).font(Instrument.text).foregroundStyle(ink.caption)
         }
         .fixedSize(horizontal: false, vertical: true)

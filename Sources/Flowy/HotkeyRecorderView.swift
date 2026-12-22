@@ -26,8 +26,17 @@ final class RecorderButton: NSButton {
     private(set) var isCapturing = false { didSet { updateLabel() } }
 
     private func updateLabel() {
-        title = isCapturing ? "Press keys · Esc cancels" : (combo.isEmpty ? "Record Shortcut" : combo)
-        setAccessibilityLabel(isCapturing ? "Press a shortcut. Escape cancels." : "Edit recording shortcut: \(title)")
+        let keys = combo.split(separator: "+").map { key -> String in
+            switch key.lowercased() {
+            case "command", "cmd", "meta", "cmdorctrl", "commandorcontrol": return "⌘"
+            case "option", "alt", "opt": return "⌥"
+            case "control", "ctrl": return "⌃"
+            case "shift": return "⇧"
+            default: return String(key)
+            }
+        }
+        title = isCapturing ? "Press keys · Esc cancels" : (combo.isEmpty ? "Record Shortcut" : keys.joined(separator: "  "))
+        setAccessibilityLabel(isCapturing ? "Press a shortcut. Escape cancels." : "Edit recording shortcut: \(combo)")
         toolTip = isCapturing ? "Use at least one modifier key." : "Activate, then press the new shortcut."
     }
 

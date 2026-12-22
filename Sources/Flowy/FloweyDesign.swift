@@ -204,6 +204,68 @@ enum FloweyDesign {
         }
     }
 
+    struct PrimaryActionStyle: ButtonStyle {
+        var large = false
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reducedMotion
+        @Environment(\.colorSchemeContrast) private var contrast
+
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: large ? 13 : 9, style: .continuous)
+            let pressed = enabled && configuration.isPressed
+            return configuration.label
+                .font(.system(size: large ? 16 : 13, weight: .semibold))
+                .foregroundStyle(enabled ? Color.black : Color.secondary)
+                .padding(.horizontal, large ? 0 : 14)
+                .frame(minHeight: large ? 46 : 32)
+                .background {
+                    if enabled {
+                        shape.fill(LinearGradient(colors: [Color(red: 0.57, green: 1, blue: 0.91), Instrument.turquoise],
+                                                  startPoint: .top, endPoint: .bottom))
+                    } else {
+                        shape.fill(Color.primary.opacity(0.09))
+                    }
+                }
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.8 : 0.15))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+                .brightness(pressed ? -0.09 : 0)
+                .scaleEffect(pressed && !reducedMotion ? 0.975 : 1)
+                .animation(reducedMotion ? nil : .easeOut(duration: 0.12), value: pressed)
+        }
+    }
+
+    struct CopyAction: View {
+        let text: String
+        var title = "Copy"
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.colorSchemeContrast) private var contrast
+        @State private var feedback: Bool?
+        @State private var revision = 0
+
+        var body: some View {
+            let ink = Instrument(scheme: scheme, contrast: contrast)
+            let message = feedback.map { $0 ? "Copied" : "Copy failed" } ?? title
+            Button {
+                feedback = TextOutput.copyToClipboard(text)
+                revision &+= 1
+            } label: {
+                Label(message, systemImage: feedback.map { $0 ? "checkmark" : "exclamationmark.triangle" } ?? "doc.on.doc")
+                    .foregroundStyle(feedback.map { $0 ? ink.signal : ink.warning } ?? ink.caption)
+            }
+            .accessibilityLabel(message)
+            .help(message)
+            .onChange(of: text) { _ in feedback = nil }
+            .task(id: revision) {
+                guard feedback != nil else { return }
+                do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+                feedback = nil
+            }
+        }
+    }
+
     struct Action: View {
         let title: LocalizedStringKey
         var prominent = false
@@ -213,8 +275,7 @@ enum FloweyDesign {
         var body: some View {
             if prominent {
                 Button(title, role: role, action: perform)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Instrument.action)
+                    .buttonStyle(PrimaryActionStyle())
                     .controlSize(.regular)
             } else {
                 Button(title, role: role, action: perform)

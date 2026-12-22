@@ -88,7 +88,7 @@ struct LatestTranscriptRecovery: View {
             if let result {
                 Text(verbatim: result.text).textSelection(.enabled)
                 HStack {
-                    Button("Copy") { TextOutput.copyToClipboard(result.text) }
+                    FloweyDesign.CopyAction(text: result.text)
                     Text(result.mode.rawValue.capitalized).foregroundStyle(.secondary)
                 }
                 if !result.original.utf16.elementsEqual(result.text.utf16) {

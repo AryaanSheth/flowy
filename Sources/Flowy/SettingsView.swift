@@ -81,7 +81,6 @@ struct SettingsView: View {
             ink.paper.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                header
                 workspaceContent
                 if !workspace.message.isEmpty || model.lastError != nil { footer }
             }
@@ -104,40 +103,24 @@ struct SettingsView: View {
             layout {
                 SettingsNavigation(selection: $location.page, rail: rail, signal: ink.signal)
                     .frame(maxWidth: rail ? nil : .infinity)
-                    .background(Color.black.opacity(scheme == .dark ? 0.20 : 0.03))
-                    .overlay(alignment: rail ? .trailing : .bottom) {
-                        ink.rule.frame(width: rail ? 1 : nil, height: rail ? nil : 1)
+                    .padding(.top, rail ? 0 : 25)
+                    .background {
+                        LinearGradient(colors: [ink.signal.opacity(rail ? 0.035 : 0), Color.clear],
+                                       startPoint: .topLeading, endPoint: .bottom)
+                            .background(Color.black.opacity(scheme == .dark ? 0.26 : 0.025))
+                            .ignoresSafeArea()
                     }
-                settingsContent
+                    .overlay(alignment: rail ? .trailing : .bottom) {
+                        ink.rule.opacity(contrast == .increased ? 1 : 0.35)
+                            .frame(width: rail ? 1 : nil, height: rail ? nil : 1)
+                    }
+                settingsContent(rail: rail)
             }
         }
-    }
-
-    // MARK: – Header
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text("Flowy")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(G.text)
-                .tracking(-0.3)
-
-            Spacer()
-
-            if model.status != .idle {
-                Image(systemName: model.status.systemImageName)
-                    .foregroundStyle(statusDot)
-                    .accessibilityLabel(model.status.label)
-            }
-        }
-        .padding(.leading, 82)
-        .padding(.trailing, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-        .overlay(alignment: .bottom) { ink.rule.frame(height: 1) }
     }
 
     // MARK: – Content
-    private var settingsContent: some View {
+    private func settingsContent(rail: Bool) -> some View {
         ScrollView {
             Group {
                 switch tab {
@@ -148,9 +131,11 @@ struct SettingsView: View {
                 }
             }
             .id(tab)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 22)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: 660, alignment: .topLeading)
+            .padding(.horizontal, rail ? 30 : 22)
+            .padding(.top, rail ? 34 : 22)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
@@ -186,7 +171,7 @@ struct SettingsView: View {
             tabTitle("Dictation")
             if model.permissions.recordingBlock(for: model.config.recognitionBackend) != nil {
                 HStack {
-                    Text(permissionSummary).foregroundStyle(ink.warning)
+                    Label(permissionSummary, systemImage: "exclamationmark.circle").foregroundStyle(ink.warning)
                     Spacer()
                     setupButton.buttonStyle(.plain).foregroundStyle(ink.signal)
                 }
@@ -199,7 +184,7 @@ struct SettingsView: View {
             }
             .padding(.bottom, 16)
             settingsSection {
-                row("Delivery") {
+                row("Delivery", symbol: "text.cursor") {
                     ValueMenu(title: "Delivery", selection: outputModeBinding, value: draft.outputMode.title, showsTitle: false) {
                         ForEach(OutputMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -209,12 +194,12 @@ struct SettingsView: View {
                 if model.config.outputMode != .clipboard && !model.permissions.accessibilityTrusted {
                     Text("Clipboard only until Accessibility is enabled.")
                         .font(.callout).foregroundStyle(ink.caption)
-                        .padding(.horizontal, 14).padding(.bottom, 10)
+                        .padding(.leading, 44).padding(.trailing, 14).padding(.bottom, 10)
                 }
 
                 Divider().padding(.horizontal, 14)
 
-                row("Language") {
+                row("Language", symbol: "globe") {
                     ValueMenu(title: "Language", selection: recognitionLocaleBinding,
                               value: draft.recognitionLocaleIdentifier.map { Self.localeDisplayName(Locale(identifier: $0)) } ?? "System",
                               showsTitle: false) {
@@ -227,7 +212,7 @@ struct SettingsView: View {
 
                 Divider().padding(.horizontal, 14)
 
-                row("Engine") {
+                row("Engine", symbol: "cpu") {
                     ValueMenu(title: "Engine", selection: $workspace.draft.recognitionBackend,
                               value: draft.recognitionBackend.title, showsTitle: false) {
                         ForEach(RecognitionBackend.allCases) { backend in
@@ -247,7 +232,7 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 // Input device
-                row("Microphone") {
+                row("Microphone", symbol: "mic") {
                     HStack(spacing: 8) {
                         Button { refreshDevices() } label: {
                             Image(systemName: "arrow.clockwise").font(.system(size: 12))
@@ -301,7 +286,7 @@ struct SettingsView: View {
     private var libraryTab: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Library").font(FloweyDesign.Instrument.readout).accessibilityAddTraits(.isHeader)
+                Text("Library").font(.system(size: 25, weight: .semibold)).tracking(-0.65).accessibilityAddTraits(.isHeader)
                 Spacer()
                 HStack(spacing: 2) {
                     ForEach([SettingsPage.history, .dictionary]) { page in
@@ -329,13 +314,32 @@ struct SettingsView: View {
     private var dictionaryTab: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsLanguageControls(workspace: workspace)
-            TextField("Preview a spoken phrase", text: $testInput)
-                .textFieldStyle(GlassField())
+            libraryField("Preview a spoken phrase", symbol: "text.bubble", text: $testInput)
             if !testInput.isEmpty {
                 Text(SpokenPhrases(dictionary: draft.dictionary, snippets: draft.snippets).expand(testInput).text)
                     .textSelection(.enabled)
             }
         }
+    }
+
+    private func libraryField(_ label: String, symbol: String, text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(ink.caption).accessibilityHidden(true)
+            TextField(label, text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+            if !text.wrappedValue.isEmpty {
+                Button { text.wrappedValue = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(ink.caption)
+                }
+                .accessibilityLabel("Clear text")
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 40)
+        .background(G.fill, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(ink.rule.opacity(0.55)).allowsHitTesting(false) }
     }
 
     private enum HistoryDeletion: Identifiable {
@@ -361,8 +365,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(G.fill, in: RoundedRectangle(cornerRadius: 12))
             }
-            TextField("Search saved transcripts", text: $historyQuery)
-                .textFieldStyle(GlassField())
+            libraryField("Search transcripts", symbol: "magnifyingglass", text: $historyQuery)
             DisclosureGroup("History options") {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle("Save transcripts", isOn: $workspace.draft.saveTranscriptHistory)
@@ -382,34 +385,62 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 10)
             }
+            .font(.callout)
+            .padding(.vertical, 4)
             if matches.isEmpty {
-                Text(model.history.isEmpty ? "No saved transcripts." : "No matching transcripts.")
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 12) {
+                    Image(systemName: model.history.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(ink.signal)
+                        .frame(width: 56, height: 56)
+                        .background(ink.signal.opacity(0.07), in: Circle())
+                        .accessibilityHidden(true)
+                    Text(model.history.isEmpty ? "No saved transcripts" : "No matching transcripts")
+                        .font(.system(size: 15, weight: .medium))
+                    if !model.history.isEmpty {
+                        Button("Clear search") { historyQuery = "" }.buttonStyle(.plain).foregroundStyle(ink.signal)
+                    } else if !workspace.draft.saveTranscriptHistory {
+                        Text("Saving is off in History options.").font(.callout).foregroundStyle(ink.caption)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
             }
-            LazyVStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(matches) { entry in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: entry.text).font(.system(size: 15)).lineSpacing(3).textSelection(.enabled)
-                        Text(entry.isPreserved ? "Preserved" : "New")
-                            .font(FloweyDesign.TypeStyle.compact)
-                            .foregroundStyle(ink.caption)
-                        HStack {
-                            Button("Copy") { TextOutput.copyToClipboard(entry.text) }
-                            Button("Reprocess") {
-                                reprocessed = (entry.id, entry.reprocess(config: model.config, mode: reprocessMode))
-                            }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(verbatim: entry.text).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
+                        HStack(spacing: 16) {
+                            Text(entry.isPreserved ? "Preserved" : "New")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                             Spacer()
-                            Button("Delete…") { pendingHistoryDeletion = .entry(entry.id) }
+                            FloweyDesign.CopyAction(text: entry.text)
+                            Button {
+                                reprocessed = (entry.id, entry.reprocess(config: model.config, mode: reprocessMode))
+                            } label: {
+                                Label("Reprocess", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .help("Preview local edit")
+                            Button { pendingHistoryDeletion = .entry(entry.id) } label: {
+                                Label("Delete…", systemImage: "trash")
+                            }
+                            .help("Delete transcript…")
                         }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(ink.caption)
                         if let reprocessed, reprocessed.id == entry.id {
+                            Divider()
                             Text("Local preview").font(.headline)
                             Text(verbatim: reprocessed.text).textSelection(.enabled)
-                            Button("Copy Preview") { TextOutput.copyToClipboard(reprocessed.text) }
+                            FloweyDesign.CopyAction(text: reprocessed.text, title: "Copy Preview")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, FloweyDesign.Space.inset)
-                    .overlay(alignment: .top) { ink.rule.frame(height: 1) }
+                    .padding(16)
+                    .background(G.fill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(ink.rule.opacity(0.36)).allowsHitTesting(false) }
                 }
             }
         }
@@ -437,19 +468,19 @@ struct SettingsView: View {
             tabTitle("AI")
 
             settingsSection {
-                row("Local polish") {
+                row("Local polish", symbol: "sparkles") {
                     Toggle("Local polish", isOn: $workspace.draft.ollamaEnabled).labelsHidden().tint(G.teal)
                 }
 
-                Text("Ollama edits your transcript on this Mac. If it fails, Flowy keeps the original.")
+                Text("Ollama edits on this Mac. If it fails, you keep the original.")
                     .font(.callout)
                     .foregroundStyle(G.faint)
-                    .padding(.horizontal, 14)
+                    .padding(.leading, 44).padding(.trailing, 14)
                     .padding(.bottom, 10)
 
                 Divider().padding(.horizontal, 14)
 
-                row("Ollama") {
+                row("Ollama", symbol: "server.rack") {
                     HStack(spacing: 8) {
                         Circle()
                             .fill(ollamaStatusColor)
@@ -471,7 +502,7 @@ struct SettingsView: View {
 
                 Divider().padding(.horizontal, 14)
 
-                row("Model") {
+                row("Model", symbol: "cube") {
                     ValueMenu(title: "Model", selection: $workspace.draft.ollamaModel,
                               value: draft.ollamaModel, showsTitle: false) {
                         Text(draft.ollamaModel).tag(draft.ollamaModel)
@@ -483,7 +514,7 @@ struct SettingsView: View {
 
                 Divider().padding(.horizontal, 14)
 
-                row("Tone") {
+                row("Tone", symbol: "textformat") {
                     ValueMenu(title: "Tone", selection: activeToneBinding,
                               value: (TonePreset.builtIns + draft.customTones).first { $0.id == draft.activeToneID }?.name ?? "Custom prompt",
                               showsTitle: false) {
@@ -544,14 +575,14 @@ struct SettingsView: View {
             .font(.callout)
             .padding(.bottom, 16)
             settingsSection {
-                row("Launch at login") {
-                    Toggle("", isOn: $workspace.draft.autostart).labelsHidden().tint(G.teal)
+                row("Launch at login", symbol: "power") {
+                    Toggle("Launch at login", isOn: $workspace.draft.autostart).labelsHidden().tint(ink.signal)
                 }
 
                 Divider().padding(.horizontal, 14)
 
-                row("Avoid password fields") {
-                    Toggle("", isOn: $workspace.draft.avoidSecureTextFields).labelsHidden().tint(G.teal)
+                row("Avoid password fields", symbol: "lock") {
+                    Toggle("Avoid password fields", isOn: $workspace.draft.avoidSecureTextFields).labelsHidden().tint(ink.signal)
                 }
 
                 Divider().padding(.horizontal, 14)
@@ -655,11 +686,18 @@ struct SettingsView: View {
     }
 
     private func tabTitle(_ s: String) -> some View {
-        Text(s)
-            .font(FloweyDesign.Instrument.readout)
-            .accessibilityAddTraits(.isHeader)
-            .foregroundStyle(G.text)
-            .padding(.bottom, 14)
+        HStack(spacing: 10) {
+            Text(s)
+                .font(.system(size: 25, weight: .semibold))
+                .tracking(-0.65)
+                .accessibilityAddTraits(.isHeader)
+            if model.status != .idle {
+                Image(systemName: model.status.systemImageName)
+                    .foregroundStyle(statusDot)
+                    .accessibilityLabel(model.status.label)
+            }
+        }
+        .padding(.bottom, 20)
     }
 
     @ViewBuilder
@@ -667,7 +705,10 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
-        .background(G.fill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .toggleStyle(.switch)
+        .background(LinearGradient(colors: [Color.primary.opacity(0.061), Color.primary.opacity(0.038)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(ink.rule.opacity(contrast == .increased ? 1 : 0.35), lineWidth: 1)
@@ -675,15 +716,22 @@ struct SettingsView: View {
         }
     }
 
-    private func row<C: View>(_ label: String, @ViewBuilder control: () -> C) -> some View {
-        ViewThatFits(in: .horizontal) {
+    private func row<C: View>(_ label: String, symbol: String? = nil, @ViewBuilder control: () -> C) -> some View {
+        let title = Group {
+            if let symbol {
+                Label(label, systemImage: symbol).labelStyle(PreferenceLabel())
+            } else {
+                Text(label).font(.system(size: 14, weight: .medium))
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
-                Text(label).font(.system(size: 13)).fixedSize()
+                title.fixedSize()
                 Spacer(minLength: 8)
                 control()
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(label).font(.system(size: 13))
+                title
                 control()
             }
         }

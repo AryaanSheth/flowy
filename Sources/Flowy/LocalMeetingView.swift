@@ -57,8 +57,7 @@ struct LocalMeetingView: View {
                     Button("Resume") { meeting.start(consented: true) }
                 }
                 Button("End & Review") { meeting.end() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(FloweyDesign.Instrument.action)
+                    .buttonStyle(FloweyDesign.PrimaryActionStyle())
                 discard
             }
         case .reviewing:
@@ -126,8 +125,7 @@ struct LocalMeetingView: View {
                 meeting.start(consented: consent, pair: pair)
                 consent = false
             }
-            .buttonStyle(.borderedProminent)
-            .tint(FloweyDesign.Instrument.action)
+            .buttonStyle(FloweyDesign.PrimaryActionStyle())
             .disabled(!consent || (paired && selectedPair == nil))
         }
         .onChange(of: first) { _ in consent = false }

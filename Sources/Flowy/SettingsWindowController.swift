@@ -23,7 +23,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // each time it's shown.
         hostingView.sizingOptions = []
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 740, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false

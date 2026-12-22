@@ -107,31 +107,47 @@ struct LocalModelChoice: View {
         ScrollView {
             VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
                 Text("Transcribe on this Mac").font(FloweyDesign.TypeStyle.title).accessibilityAddTraits(.isHeader)
-                Text("Choose a trusted multilingual WhisperKit folder. Flowy uses it only in this window. Nothing is downloaded or shared with dictation.")
+                Text("Choose a trusted multilingual WhisperKit folder for this window. No downloads or changes to your dictation model.")
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if failed {
                     Label("Model unavailable. Check the files and choose a compatible folder.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack { choices }.fixedSize()
-                    VStack(alignment: .leading) { choices }
+                VStack(spacing: 10) {
+                    choice("WAV file", symbol: "waveform", meeting: false)
+                    choice("Meeting", symbol: "person.2", meeting: true)
                 }
-                Text("Required: AudioEncoder, TextDecoder and MelSpectrogram (.mlmodelc), plus matching tokenizer.json and tokenizer_config.json.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                DisclosureGroup("Model requirements") {
+                    Text("AudioEncoder, TextDecoder and MelSpectrogram (.mlmodelc), plus matching tokenizer.json and tokenizer_config.json.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
+                }
+                .font(.callout)
             }
             .padding(FloweyDesign.Space.section)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .tidalWorkspace()
     }
 
-    @ViewBuilder private var choices: some View {
-        Button("Choose Model for WAV…") { choose(false) }
-            .buttonStyle(.borderedProminent)
-            .tint(FloweyDesign.Instrument.action)
-        Button("Choose Model for Meeting…") { choose(true) }
+    private func choice(_ title: String, symbol: String, meeting: Bool) -> some View {
+        Button { choose(meeting) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 17)).frame(width: 28)
+                Text(title).font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text("Choose model…").font(.callout).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose model for \(title)")
     }
 }
 

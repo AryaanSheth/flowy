@@ -86,7 +86,10 @@ struct SettingsNavigation: View {
     @Binding var selection: SettingsPage
     var rail = false
     var signal = Color.accentColor
-    static let railWidth: CGFloat = 156
+    static let railWidth: CGFloat = 172
+    @State private var hovered: SettingsPage.Group?
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
     var group: Binding<SettingsPage.Group> {
         Binding(get: { selection.group }, set: { if $0 != selection.group { selection = $0.firstPage } })
@@ -94,17 +97,23 @@ struct SettingsNavigation: View {
 
     var body: some View {
         if rail {
-            VStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Flowy")
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .tracking(-0.6)
+                    .padding(.leading, 23)
+                    .padding(.bottom, 17)
                 destinations
                 Spacer(minLength: 0)
             }
-                .padding(.vertical, 16)
+                .padding(.top, 38)
+                .padding(.bottom, 12)
                 .frame(width: Self.railWidth)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Preferences page")
                 .accessibilityValue(selection.rawValue)
         } else {
-            HStack(spacing: 0) {
+            HStack(spacing: 3) {
                 destinations
             }
             .padding(.horizontal, FloweyDesign.Space.inset)
@@ -117,18 +126,37 @@ struct SettingsNavigation: View {
             let selected = selection.group == section
             Button { group.wrappedValue = section } label: {
                 HStack(spacing: 10) {
-                    if rail { Image(systemName: section.symbol).frame(width: 18).accessibilityHidden(true) }
+                    if rail {
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(selected ? signal : Color.secondary)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                    }
                     Text(section.rawValue)
                 }
-                .font(.system(size: rail ? 14 : 13, weight: selected ? .semibold : .regular))
-                .padding(.horizontal, rail ? 10 : 3)
-                .frame(maxWidth: .infinity, minHeight: rail ? 36 : 30, alignment: rail ? .leading : .center)
-                .foregroundStyle(selected ? signal : Color.primary.opacity(0.8))
-                .background(selected ? signal.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .font(.system(size: rail ? 14 : 13, weight: selected ? .semibold : .medium))
+                .padding(.horizontal, rail ? 12 : 3)
+                .frame(maxWidth: .infinity, minHeight: rail ? 38 : 32, alignment: rail ? .leading : .center)
+                .foregroundStyle(selected && !rail ? signal : Color.primary.opacity(selected ? 1 : 0.86))
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    if selected {
+                        shape.fill(LinearGradient(colors: [signal.opacity(0.15), signal.opacity(0.075)],
+                                                  startPoint: .leading, endPoint: .trailing))
+                        shape.strokeBorder(signal.opacity(contrast == .increased ? 1 : 0.13))
+                    } else if hovered == section {
+                        shape.fill(Color.primary.opacity(0.055))
+                    }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, rail ? 10 : 0)
+            .onHover { inside in
+                if inside { hovered = section } else if hovered == section { hovered = nil }
+            }
+            .animation(reducedMotion ? nil : .easeOut(duration: 0.14), value: hovered)
+            .padding(.horizontal, rail ? 12 : 0)
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
@@ -136,6 +164,8 @@ struct SettingsNavigation: View {
 }
 
 struct SettingsShortcutEditor: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Binding var keys: String
     @Binding var mode: HotkeyMode
     let effective: RegisteredShortcut?
@@ -149,23 +179,34 @@ struct SettingsShortcutEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: FloweyDesign.Space.related) {
+        let ink = FloweyDesign.Instrument(scheme: scheme, contrast: contrast)
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Shortcut")
+                Label("Shortcut", systemImage: "command")
+                    .labelStyle(PreferenceLabel())
                 Spacer()
-                Button("Reset") { keys = "Alt+Space" }
+                if keys != "Alt+Space" {
+                    Button { keys = "Alt+Space" } label: {
+                        Image(systemName: "arrow.counterclockwise").frame(width: 24, height: 24)
+                    }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Reset Shortcut")
                     .help("Reset to Option + Space")
+                }
                 HotkeyRecorderView(hotkey: $keys)
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(height: 30)
                     .padding(.horizontal, 12)
-                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .background(LinearGradient(colors: [.primary.opacity(0.11), .primary.opacity(0.055)],
+                                               startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(ink.rule, lineWidth: 0.7).allowsHitTesting(false) }
+                    .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
             }
+            Divider()
             HStack {
-                Text("Behavior")
+                Label("Activation", systemImage: "hand.tap")
+                    .labelStyle(PreferenceLabel())
                 Spacer()
                 HStack(spacing: 2) {
                     ForEach(HotkeyMode.allCases) { option in
@@ -173,8 +214,8 @@ struct SettingsShortcutEditor: View {
                             Text(option.title)
                                 .font(.system(size: 13, weight: .medium))
                                 .frame(width: 62, height: 26)
-                                .foregroundStyle(mode == option ? Color.primary : .secondary)
-                                .background(mode == option ? Color.primary.opacity(0.13) : .clear,
+                                .foregroundStyle(mode == option ? ink.signal : ink.caption)
+                                .background(mode == option ? ink.signal.opacity(0.12) : .clear,
                                             in: RoundedRectangle(cornerRadius: 6))
                                 .contentShape(Rectangle())
                         }
@@ -184,7 +225,7 @@ struct SettingsShortcutEditor: View {
                     }
                 }
                 .padding(3)
-                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.black.opacity(scheme == .dark ? 0.23 : 0.05), in: RoundedRectangle(cornerRadius: 8))
             }
             if effective != RegisteredShortcut(keys: keys, mode: mode) {
                 Text(summary)
@@ -192,7 +233,17 @@ struct SettingsShortcutEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(FloweyDesign.Space.inset)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}
+
+struct PreferenceLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 10) {
+            configuration.icon.font(.system(size: 14)).foregroundStyle(.secondary).frame(width: 18)
+            configuration.title.font(.system(size: 14, weight: .medium))
+        }
     }
 }
 

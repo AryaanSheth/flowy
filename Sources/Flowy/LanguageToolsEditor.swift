@@ -20,14 +20,6 @@ struct LanguageToolsEditor: View {
             }
         }
 
-        fileprivate var empty: LocalizedStringKey {
-            switch self {
-            case .vocabulary: return "No vocabulary terms yet."
-            case .replacement: return "No replacements yet."
-            case .snippet: return "No snippets yet."
-            }
-        }
-
         fileprivate var addTitle: LocalizedStringKey {
             switch self {
             case .vocabulary: return "Add Term"
@@ -181,12 +173,21 @@ private struct LanguageToolsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
-            FloweyDesign.SectionHeading(title: kind.title, detail: kind.detail)
-
-            if entries.isEmpty && draft == nil {
-                Text(kind.empty)
-                    .font(FloweyDesign.TypeStyle.detail)
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                FloweyDesign.SectionHeading(title: kind.title, detail: kind.detail)
+                Spacer(minLength: 0)
+                if draft == nil {
+                    Button { edits.add(kind) } label: {
+                        Label(kind.addTitle, systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             ForEach(entries) { entry in
                 if draft?.entry.id == entry.id {
@@ -199,8 +200,6 @@ private struct LanguageToolsSection: View {
                 if !entries.contains(where: { $0.id == draft.entry.id }) {
                     form(editing: draft.isEditing)
                 }
-            } else {
-                FloweyDesign.Action(title: kind.addTitle) { edits.add(kind) }
             }
         }
     }
