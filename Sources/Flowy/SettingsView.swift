@@ -110,10 +110,6 @@ struct SettingsView: View {
     // MARK: – Header
     private var header: some View {
         HStack(spacing: 10) {
-            FloweyDesign.Wave(level: 1)
-                .stroke(ink.signal, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .frame(width: 30, height: 18)
-                .accessibilityHidden(true)
             Text("Flowy")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(G.text)
@@ -149,8 +145,8 @@ struct SettingsView: View {
                 }
             }
             .id(tab)
-            .padding(.horizontal, 20)
-            .padding(.vertical, FloweyDesign.Space.inset)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 22)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
@@ -185,23 +181,20 @@ struct SettingsView: View {
     private var recordTab: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                tabTitle("Record")
-                Spacer()
-                FloweyDesign.TidalWave()
-                    .frame(width: 166, height: 62)
-                    .mask(LinearGradient(colors: [.clear, .white, .white, .clear],
-                                         startPoint: .leading, endPoint: .trailing))
-            }
-            HStack {
-                Text(permissionSummary)
-                    .font(.body)
-                    .foregroundStyle(model.permissions.recordingBlock(for: model.config.recognitionBackend) == nil
-                                     ? ink.caption : ink.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text("Record").font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 setupButton
+                    .buttonStyle(.plain)
+                    .foregroundStyle(ink.signal)
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 16)
+            if model.permissions.recordingBlock(for: model.config.recognitionBackend) != nil {
+                Text(permissionSummary)
+                    .font(.body)
+                    .foregroundStyle(ink.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 12)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     HoldRecordButton(
@@ -211,29 +204,24 @@ struct SettingsView: View {
                         onRelease: model.stopRecording
                     )
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    Button(model.status == .recording ? "Stop Recording" : "Start Recording") {
+                    Button {
                         if model.status == .recording { model.stopRecording() }
                         else if model.status == .idle { model.startRecording() }
+                    } label: {
+                        Text(model.status == .recording ? "Stop Recording" : "Start Recording")
+                            .font(.body.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .frame(height: 44)
+                            .background(G.fill, in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .disabled(model.status != .recording && !canStartRecording)
                 }
                 Text(model.config.deliveryDescription(trusted: model.permissions.accessibilityTrusted))
                     .font(.callout).foregroundStyle(ink.caption)
             }
             .padding(.bottom, 20)
-            statsSummary
-                .padding(.bottom, 16)
-
-            DisclosureGroup("Modes and app rules") {
-                ModeSettingsControls(draft: Binding(get: { draft }, set: { next in
-                    let typing = next.customInstruction != draft.customInstruction
-                    draft = next
-                    if !typing { workspace.flush() }
-                }), bundleID: $bundleID, ruleMode: $ruleMode)
-                .padding(.top, 8)
-            }
-            .padding(.bottom, 16)
-
             settingsSection {
                 SettingsShortcutEditor(keys: $workspace.draft.hotkey, mode: $workspace.draft.hotkeyMode,
                                        effective: shortcut.effective)
@@ -241,13 +229,11 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Delivery") {
-                    Picker("Delivery", selection: outputModeBinding) {
+                    ValueMenu(title: "Delivery", selection: outputModeBinding, value: draft.outputMode.title, showsTitle: false) {
                         ForEach(OutputMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
                     }
-                    .labelsHidden()
-                    .frame(width: 180)
                 }
                 Text(model.config.outputMode != .clipboard && !model.permissions.accessibilityTrusted
                      ? "Using clipboard only until Accessibility is enabled."
@@ -258,26 +244,25 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Language") {
-                    Picker("Language", selection: recognitionLocaleBinding) {
+                    ValueMenu(title: "Language", selection: recognitionLocaleBinding,
+                              value: draft.recognitionLocaleIdentifier.map { Self.localeDisplayName(Locale(identifier: $0)) } ?? "System",
+                              showsTitle: false) {
                         Text("System").tag("")
                         ForEach(Self.supportedSpeechLocales, id: \.identifier) { locale in
                             Text(Self.localeDisplayName(locale)).tag(locale.identifier)
                         }
                     }
-                    .labelsHidden()
-                    .frame(width: 180)
                 }
 
                 Divider().padding(.horizontal, 14)
 
                 row("Engine") {
-                    Picker("Engine", selection: $workspace.draft.recognitionBackend) {
+                    ValueMenu(title: "Engine", selection: $workspace.draft.recognitionBackend,
+                              value: draft.recognitionBackend.title, showsTitle: false) {
                         ForEach(RecognitionBackend.allCases) { backend in
                             Text(backend.title).tag(backend)
                         }
                     }
-                    .labelsHidden()
-                    .frame(width: 180)
                 }
 
                 if draft.recognitionBackend == .whisper {
@@ -293,17 +278,31 @@ struct SettingsView: View {
                 // Input device
                 row("Microphone") {
                     HStack(spacing: 8) {
-                        Picker("Microphone", selection: inputDeviceBinding) {
+                        Button { refreshDevices() } label: {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 12))
+                        }
+                        .accessibilityLabel("Refresh microphones")
+                        .buttonStyle(.plain)
+                        ValueMenu(title: "Microphone", selection: inputDeviceBinding,
+                                  value: draft.inputDevice.map { uid in devices.first { $0.uid == uid }?.name ?? "Unavailable" } ?? "System default",
+                                  showsTitle: false) {
                             Text("System default").tag("")
                             ForEach(devices) { d in Text(d.name).tag(d.uid) }
                         }
-                        .labelsHidden().frame(width: 180)
-                        Button { refreshDevices() } label: {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 10))
-                        }.accessibilityLabel("Refresh microphones")
                     }
                 }
             }
+            DisclosureGroup("Modes and app rules") {
+                ModeSettingsControls(draft: Binding(get: { draft }, set: { next in
+                    let typing = next.customInstruction != draft.customInstruction
+                    draft = next
+                    if !typing { workspace.flush() }
+                }), bundleID: $bundleID, ruleMode: $ruleMode)
+                .padding(.top, 8)
+            }
+            .padding(.top, 16)
+            DisclosureGroup("Dictation statistics") { statsSummary }
+                .padding(.top, 16)
         }
     }
 
@@ -381,7 +380,7 @@ struct SettingsView: View {
             TextField("Search saved transcripts", text: $historyQuery)
                 .textFieldStyle(.roundedBorder)
                 .padding(.top, FloweyDesign.Space.inset)
-            Picker("Reprocess mode", selection: $reprocessMode) {
+            ValueMenu(title: "Reprocess mode", selection: $reprocessMode, value: reprocessMode.rawValue.capitalized) {
                 ForEach(DictationMode.allCases, id: \.self) { mode in
                     Text(mode.rawValue.capitalized).tag(mode)
                 }
@@ -486,20 +485,21 @@ struct SettingsView: View {
                 Divider().padding(.horizontal, 14)
 
                 row("Model") {
-                    Picker("", selection: $workspace.draft.ollamaModel) {
+                    ValueMenu(title: "Model", selection: $workspace.draft.ollamaModel,
+                              value: draft.ollamaModel, showsTitle: false) {
                         Text(draft.ollamaModel).tag(draft.ollamaModel)
-                        ForEach(ollamaManager.installedModels, id: \.self) { model in
+                        ForEach(ollamaManager.installedModels.filter { $0 != draft.ollamaModel }, id: \.self) { model in
                             Text(model).tag(model)
                         }
                     }
-                    .labelsHidden()
-                    .frame(width: 220)
                 }
 
                 Divider().padding(.horizontal, 14)
 
                 row("Tone") {
-                    Picker("", selection: activeToneBinding) {
+                    ValueMenu(title: "Tone", selection: activeToneBinding,
+                              value: (TonePreset.builtIns + draft.customTones).first { $0.id == draft.activeToneID }?.name ?? "Custom prompt",
+                              showsTitle: false) {
                         Text("Custom prompt").tag("")
                         ForEach(TonePreset.builtIns) { tone in
                             Text(tone.name).tag(tone.id)
@@ -508,8 +508,6 @@ struct SettingsView: View {
                             Text(tone.name).tag(tone.id)
                         }
                     }
-                    .labelsHidden()
-                    .frame(width: 220)
                 }
 
                 Divider().padding(.horizontal, 14)

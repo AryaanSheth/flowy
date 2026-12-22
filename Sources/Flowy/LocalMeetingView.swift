@@ -135,7 +135,8 @@ struct LocalMeetingView: View {
     }
 
     private func microphonePicker(_ title: String, selection: Binding<UInt32?>) -> some View {
-        Picker(title, selection: selection) {
+        ValueMenu(title: title, selection: selection,
+                  value: microphones.first { $0.id == selection.wrappedValue }?.device.name ?? "Choose Microphone") {
             Text("Choose Microphone").tag(nil as UInt32?)
             ForEach(microphones) { microphone in
                 Text(verbatim: microphone.device.name).tag(Optional(microphone.id))

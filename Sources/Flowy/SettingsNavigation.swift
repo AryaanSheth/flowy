@@ -1,5 +1,51 @@
 import SwiftUI
 
+struct ValueMenu<Selection: Hashable, Options: View>: View {
+    let title: String
+    @Binding var selection: Selection
+    let value: String
+    var showsTitle = true
+    @ViewBuilder let options: () -> Options
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovered = false
+
+    var body: some View {
+        let ink = FloweyDesign.Instrument(scheme: scheme, contrast: contrast)
+        HStack(spacing: 10) {
+            if showsTitle {
+                Text(title).accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
+            Menu {
+                Picker(title, selection: $selection, content: options)
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+            } label: {
+                HStack(spacing: 8) {
+                    Text(verbatim: value).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(hovered ? ink.signal : ink.caption)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 30)
+                .background(hovered ? ink.signal.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .onHover { hovered = $0 }
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+            .help(value)
+        }
+    }
+}
+
 enum SettingsPage: String, CaseIterable, Identifiable {
     case record = "Record", dictionary = "Dictionary", history = "History"
     case capture = "Capture", ai = "Local AI", system = "System"
@@ -48,9 +94,23 @@ struct SettingsNavigation: View {
                 .accessibilityLabel("Preferences page")
                 .accessibilityValue("\(selection.group.rawValue), \(selection.rawValue)")
         } else {
-            HStack(spacing: FloweyDesign.Space.inset) {
-                groupPicker.fixedSize()
-                pagePicker
+            HStack(spacing: 0) {
+                ForEach(SettingsPage.allCases) { page in
+                    let selected = page == selection
+                    Button { selection = page } label: {
+                        Image(systemName: page.symbol)
+                            .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? signal : Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .background(selected ? signal.opacity(0.10) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(page.rawValue)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .help(page.rawValue)
+                }
             }
             .padding(.horizontal, FloweyDesign.Space.inset)
             .padding(.vertical, FloweyDesign.Space.related)
@@ -93,21 +153,6 @@ struct SettingsNavigation: View {
         }
     }
 
-    private var groupPicker: some View {
-        Picker("Preferences group", selection: group) {
-            ForEach(SettingsPage.Group.allCases) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.menu)
-        .labelsHidden()
-    }
-
-    private var pagePicker: some View {
-        Picker("Preferences page", selection: $selection) {
-            ForEach(SettingsPage.allCases.filter { $0.group == selection.group }) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-    }
 }
 
 struct SettingsShortcutEditor: View {
@@ -126,14 +171,40 @@ struct SettingsShortcutEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: FloweyDesign.Space.related) {
             HStack {
-                Text("Recording shortcut").font(.headline)
+                Text("Shortcut")
                 Spacer()
-                Button("Reset Shortcut") { keys = "Alt+Space" }
+                Button("Reset") { keys = "Alt+Space" }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Reset Shortcut")
                     .help("Reset to Option + Space")
+                HotkeyRecorderView(hotkey: $keys)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(height: 30)
+                    .padding(.horizontal, 12)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
             }
-            HotkeyRecorderView(hotkey: $keys).frame(height: 30)
-            Picker("Shortcut behavior", selection: $mode) {
-                ForEach(HotkeyMode.allCases) { Text($0.title).tag($0) }
+            HStack {
+                Text("Behavior")
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach(HotkeyMode.allCases) { option in
+                        Button { mode = option } label: {
+                            Text(option.title)
+                                .font(.system(size: 13, weight: .medium))
+                                .frame(width: 62, height: 26)
+                                .foregroundStyle(mode == option ? Color.primary : .secondary)
+                                .background(mode == option ? Color.primary.opacity(0.13) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(mode == option ? .isSelected : [])
+                        .help(option.subtitle)
+                    }
+                }
+                .padding(3)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
             }
             Text(summary)
                 .font(.callout).foregroundStyle(.secondary)

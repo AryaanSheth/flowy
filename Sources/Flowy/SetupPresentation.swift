@@ -162,10 +162,6 @@ struct SetupPresentation: View {
     private var guidedSteps: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.related) {
-                FloweyDesign.Wave(level: 0.95)
-                    .stroke(ink.signal, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .frame(width: 30, height: 18)
-                    .accessibilityHidden(true)
                 Text("Flowy").font(FloweyDesign.TypeStyle.heading)
                 Spacer(minLength: Space.inset)
                 Text("Step \(step.position) of 4 · \(step.name)")

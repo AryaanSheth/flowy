@@ -7,7 +7,8 @@ struct HotkeyRecorderView: NSViewRepresentable {
     func makeNSView(context: Context) -> RecorderButton {
         let button = RecorderButton(frame: .zero)
         button.setButtonType(.momentaryPushIn)
-        button.bezelStyle = .rounded
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 13, weight: .medium)
         button.target = button
         button.action = #selector(RecorderButton.toggleCapture)
         return button
@@ -25,7 +26,7 @@ final class RecorderButton: NSButton {
     private(set) var isCapturing = false { didSet { updateLabel() } }
 
     private func updateLabel() {
-        title = isCapturing ? "Press a shortcut · Esc cancels" : (combo.isEmpty ? "Record Shortcut" : combo)
+        title = isCapturing ? "Press keys · Esc cancels" : (combo.isEmpty ? "Record Shortcut" : combo)
         setAccessibilityLabel(isCapturing ? "Press a shortcut. Escape cancels." : "Edit recording shortcut: \(title)")
         toolTip = isCapturing ? "Use at least one modifier key." : "Activate, then press the new shortcut."
     }

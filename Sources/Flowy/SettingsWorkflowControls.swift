@@ -43,24 +43,25 @@ struct ModeSettingsControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
             Text("Dictation mode").font(.headline).accessibilityAddTraits(.isHeader)
-            Picker("Next recording", selection: $draft.selectedMode) {
+            ValueMenu(title: "Next recording", selection: $draft.selectedMode, value: draft.selectedMode?.rawValue.capitalized ?? "Automatic") {
                 Text("Automatic").tag(nil as DictationMode?)
                 ForEach(DictationMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
             }
             Text("Automatic uses the app rule, then the default. An explicit mode overrides both. Changes apply to the next recording.")
-            Picker("Default mode", selection: $draft.defaultMode) { modeOptions }
+            ValueMenu(title: "Default mode", selection: $draft.defaultMode, value: draft.defaultMode.rawValue.capitalized) { modeOptions }
             Text("Legacy keeps your tone and polish settings. Raw leaves recognition unchanged. Message capitalizes; Mail also adds ending punctuation; Note makes bulleted lines.")
             Text("App rules").font(.headline)
             ForEach(draft.appModes.keys.sorted(), id: \.self) { key in
                 VStack(alignment: .leading) {
-                    Picker(key, selection: Binding(get: { draft.appModes[key] ?? draft.defaultMode },
-                                                   set: { draft.appModes[key] = $0 })) { modeOptions }
+                    ValueMenu(title: key, selection: Binding(get: { draft.appModes[key] ?? draft.defaultMode },
+                                                            set: { draft.appModes[key] = $0 }),
+                              value: (draft.appModes[key] ?? draft.defaultMode).rawValue.capitalized) { modeOptions }
                     Button("Remove rule") { draft.appModes.removeValue(forKey: key) }
                         .accessibilityLabel("Remove rule for \(key)")
                 }
             }
             TextField("App bundle ID (e.g. com.apple.TextEdit)", text: $bundleID)
-            Picker("New rule mode", selection: $ruleMode) { modeOptions }
+            ValueMenu(title: "New rule mode", selection: $ruleMode, value: ruleMode.rawValue.capitalized) { modeOptions }
             if !bundleID.isEmpty && (!validID || draft.appModes[ruleKey] != nil) {
                 Text(validID ? "That app already has a rule. Edit it above." : "Use letters, digits, hyphens and dots with no empty segments.")
             }

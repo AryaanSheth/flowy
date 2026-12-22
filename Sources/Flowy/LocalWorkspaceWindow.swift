@@ -105,7 +105,6 @@ struct LocalModelChoice: View {
 
     var body: some View {
         ScrollView {
-            FloweyDesign.TidalWave().frame(height: 104)
             VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
                 Text("Transcribe on this Mac").font(FloweyDesign.TypeStyle.title).accessibilityAddTraits(.isHeader)
                 Text("Choose a trusted multilingual WhisperKit folder. Flowy uses it only in this window. Nothing is downloaded or shared with dictation.")
@@ -122,8 +121,7 @@ struct LocalModelChoice: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, FloweyDesign.Space.section)
-            .padding(.bottom, FloweyDesign.Space.section)
+            .padding(FloweyDesign.Space.section)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .tidalWorkspace()
