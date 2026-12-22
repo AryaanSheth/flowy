@@ -25,6 +25,7 @@ private struct GlassField: TextFieldStyle {
     // swiftlint:disable:next identifier_name
     func _body(configuration: TextField<Self._Label>) -> some View {
         configuration
+            .textFieldStyle(.plain)
             .font(.system(size: 12))
             .foregroundStyle(G.text)
             .padding(.horizontal, 8).padding(.vertical, 6)
@@ -51,7 +52,8 @@ struct SettingsView: View {
         get { workspace.draft }
         nonmutating set { workspace.draft = newValue }
     }
-    @State private var tab: SettingsPage = .record
+    @ObservedObject var location: SettingsLocation
+    private var tab: SettingsPage { location.page }
     @State private var devices: [AudioInputDevice] = []
     @State private var testInput = ""
     @State private var bundleID = ""
@@ -64,7 +66,8 @@ struct SettingsView: View {
     @State private var autosaveTask: Task<Void, Never>? = nil
     @StateObject private var ollamaManager = OllamaManager()
 
-    init(model: AppModel, shortcut: RegisteredShortcutState) {
+    init(model: AppModel, shortcut: RegisteredShortcutState, location: SettingsLocation) {
+        self.location = location
         self.model = model
         self.shortcut = shortcut
         _workspace = StateObject(wrappedValue: SettingsWorkspace(current: { model.config }, persist: {
@@ -79,12 +82,8 @@ struct SettingsView: View {
 
             VStack(spacing: 0) {
                 header
-                if tab == .record {
-                    recordTab
-                } else {
-                    workspaceContent
-                }
-                if !workspace.message.isEmpty || (model.lastError != nil && tab != .record) { footer }
+                workspaceContent
+                if !workspace.message.isEmpty || model.lastError != nil { footer }
             }
         }
         .onAppear {
@@ -103,7 +102,7 @@ struct SettingsView: View {
             let rail = proxy.size.width >= 440 + SettingsNavigation.railWidth
             let layout = rail ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                SettingsNavigation(selection: $tab, rail: rail, signal: ink.signal)
+                SettingsNavigation(selection: $location.page, rail: rail, signal: ink.signal)
                     .frame(maxWidth: rail ? nil : .infinity)
                     .background(Color.black.opacity(scheme == .dark ? 0.20 : 0.03))
                     .overlay(alignment: rail ? .trailing : .bottom) {
@@ -124,40 +123,17 @@ struct SettingsView: View {
 
             Spacer()
 
-            if tab == .record {
-                ForEach([SettingsPage.history, .dictionary, .capture]) { destination in
-                    let name = destination == .capture ? "Recording settings" : destination.rawValue
-                    Button { tab = destination } label: {
-                        Image(systemName: destination == .capture ? "slider.horizontal.3" : destination.symbol)
-                            .font(.system(size: 15))
-                            .foregroundStyle(ink.caption)
-                            .frame(width: 26, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(name)
-                    .help(name)
-                }
-            }
             if model.status != .idle {
                 Image(systemName: model.status.systemImageName)
                     .foregroundStyle(statusDot)
                     .accessibilityLabel(model.status.label)
-            }
-            if let error = model.lastError, tab == .record {
-                Button { tab = .system } label: {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(ink.warning)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(error)
-                .help(error)
             }
         }
         .padding(.leading, 82)
         .padding(.trailing, 18)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .overlay(alignment: .bottom) { if tab != .record { ink.rule.frame(height: 1) } }
+        .overlay(alignment: .bottom) { ink.rule.frame(height: 1) }
     }
 
     // MARK: – Content
@@ -165,10 +141,8 @@ struct SettingsView: View {
         ScrollView {
             Group {
                 switch tab {
-                case .record:     EmptyView()
-                case .dictionary: dictionaryTab
-                case .history:    historyTab
-                case .capture:    captureTab
+                case .dictation: dictationTab
+                case .dictionary, .history: libraryTab
                 case .ai:         aiTab
                 case .system:     systemTab
                 }
@@ -207,69 +181,24 @@ struct SettingsView: View {
 
     // MARK: – Tabs
 
-    private var recordTab: some View {
-        let blocked = model.status == .idle && !canStartRecording
-        let recording = model.status == .recording
-        let action = blocked ? "Set up access" : recording ? "Stop recording" : "Start recording"
-        let accent = recording ? Color(red: 1, green: 0.49, blue: 0.46) : ink.signal
-        return VStack(spacing: 18) {
-            Spacer(minLength: 12)
-            Button {
-                if blocked { (NSApp.delegate as? AppDelegate)?.resumeSetup() }
-                else if recording { model.stopRecording() }
-                else if model.status == .idle { model.startRecording() }
-            } label: {
-                Image(systemName: recording ? "stop.fill" : model.status == .transcribing ? "ellipsis" : "mic.fill")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(scheme == .dark ? Color.black : .white)
-                    .frame(width: 92, height: 92)
-                    .background(accent, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(model.status == .transcribing)
-            .accessibilityLabel(model.status == .transcribing ? "Transcribing" : action)
-            .help(blocked ? permissionSummary : action)
-            if blocked {
-                setupButton.buttonStyle(.plain).foregroundStyle(ink.caption)
-            } else if let current = shortcut.effective {
-                Button { tab = .capture } label: {
-                    HStack(spacing: 5) {
-                        ForEach(Array(current.keys.split(separator: "+").enumerated()), id: \.offset) { _, key in
-                            Text(String(key))
-                                .font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 9)
-                                .frame(height: 26)
-                                .background(G.fill, in: RoundedRectangle(cornerRadius: 6))
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(ink.caption)
-                .help(current.instructions)
-                .accessibilityLabel("Edit shortcut. \(current.instructions)")
-            } else {
-                Button("Set shortcut") { tab = .capture }.buttonStyle(.plain)
-            }
-            Spacer(minLength: 12)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, 40)
-    }
-
-    private var captureTab: some View {
+    private var dictationTab: some View {
         VStack(alignment: .leading, spacing: 0) {
-            tabTitle("Recording settings")
-            HoldRecordButton(isRecording: model.status == .recording, canStart: canStartRecording,
-                             onPress: model.startRecording, onRelease: model.stopRecording)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.bottom, 16)
+            tabTitle("Dictation")
+            if model.permissions.recordingBlock(for: model.config.recognitionBackend) != nil {
+                HStack {
+                    Text(permissionSummary).foregroundStyle(ink.warning)
+                    Spacer()
+                    setupButton.buttonStyle(.plain).foregroundStyle(ink.signal)
+                }
+                .font(.callout)
+                .padding(.bottom, 14)
+            }
             settingsSection {
                 SettingsShortcutEditor(keys: $workspace.draft.hotkey, mode: $workspace.draft.hotkeyMode,
                                        effective: shortcut.effective)
-
-                Divider().padding(.horizontal, 14)
-
+            }
+            .padding(.bottom, 16)
+            settingsSection {
                 row("Delivery") {
                     ValueMenu(title: "Delivery", selection: outputModeBinding, value: draft.outputMode.title, showsTitle: false) {
                         ForEach(OutputMode.allCases) { mode in
@@ -277,11 +206,11 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Text(model.config.outputMode != .clipboard && !model.permissions.accessibilityTrusted
-                     ? "Using clipboard only until Accessibility is enabled."
-                     : model.config.outputMode.subtitle)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.horizontal, 14).padding(.bottom, 10)
+                if model.config.outputMode != .clipboard && !model.permissions.accessibilityTrusted {
+                    Text("Clipboard only until Accessibility is enabled.")
+                        .font(.callout).foregroundStyle(ink.caption)
+                        .padding(.horizontal, 14).padding(.bottom, 10)
+                }
 
                 Divider().padding(.horizontal, 14)
 
@@ -343,8 +272,6 @@ struct SettingsView: View {
                 .padding(.top, 8)
             }
             .padding(.top, 16)
-            DisclosureGroup("Dictation statistics") { statsSummary }
-                .padding(.top, 16)
             DisclosureGroup("Capture options") {
                 SettingsCaptureOptions(draft: $workspace.draft)
             }
@@ -371,9 +298,36 @@ struct SettingsView: View {
         }
     }
 
+    private var libraryTab: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Library").font(FloweyDesign.Instrument.readout).accessibilityAddTraits(.isHeader)
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([SettingsPage.history, .dictionary]) { page in
+                        Button { location.page = page } label: {
+                            Text(page.rawValue)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(tab == page ? ink.signal : ink.caption)
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
+                                .background(tab == page ? ink.signal.opacity(0.09) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == page ? .isSelected : [])
+                    }
+                }
+                .padding(3)
+                .background(G.fill, in: RoundedRectangle(cornerRadius: 10))
+            }
+            if tab == .history { historyTab } else { dictionaryTab }
+        }
+    }
+
     private var dictionaryTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            tabTitle("Dictionary")
             SettingsLanguageControls(workspace: workspace)
             TextField("Preview a spoken phrase", text: $testInput)
                 .textFieldStyle(GlassField())
@@ -398,34 +352,36 @@ struct SettingsView: View {
     private var historyTab: some View {
         let matches = TranscriptHistory.matching(model.history, query: historyQuery)
         return VStack(alignment: .leading, spacing: FloweyDesign.Space.related) {
-            HStack(alignment: .firstTextBaseline) {
-                tabTitle("History")
-                Spacer()
-                Button("Delete All…") { pendingHistoryDeletion = .all }
-                .disabled(model.history.isEmpty && model.lastTranscript == nil)
-            }
             if let historyError = model.historyError {
                 Text(historyError).foregroundStyle(ink.warning)
             }
-            LatestTranscriptRecovery(result: model.lastTranscript)
-                .font(.system(size: 16))
-                .padding(.bottom, FloweyDesign.Space.inset)
-            ink.rule.frame(height: 1)
-            Toggle("Save new transcripts to history", isOn: $workspace.draft.saveTranscriptHistory)
-                .padding(.top, FloweyDesign.Space.related)
-            Text("Only text is saved, not audio. Preserved transcripts stay until you delete them. New transcripts have a separate limit: \(model.config.historySize). Each save removes the oldest new transcripts over that limit. Turning saving off keeps existing entries.")
-                .font(.callout).foregroundStyle(ink.caption)
-                .fixedSize(horizontal: false, vertical: true)
-            TextField("Search saved transcripts", text: $historyQuery)
-                .textFieldStyle(.roundedBorder)
-                .padding(.top, FloweyDesign.Space.inset)
-            ValueMenu(title: "Reprocess mode", selection: $reprocessMode, value: reprocessMode.rawValue.capitalized) {
-                ForEach(DictationMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue.capitalized).tag(mode)
-                }
+            if let result = model.lastTranscript {
+                LatestTranscriptRecovery(result: result)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(G.fill, in: RoundedRectangle(cornerRadius: 12))
             }
-            Text("Reprocess previews a local text edit using saved settings, without audio, translation, or an AI provider.")
-                .font(.callout).foregroundStyle(.secondary)
+            TextField("Search saved transcripts", text: $historyQuery)
+                .textFieldStyle(GlassField())
+            DisclosureGroup("History options") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Save transcripts", isOn: $workspace.draft.saveTranscriptHistory)
+                    Text("Text only. Preserved entries stay until deleted. Each save keeps the newest \(model.config.historySize) new entries. Turning saving off keeps existing entries.")
+                        .font(.callout).foregroundStyle(ink.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ValueMenu(title: "Reprocess mode", selection: $reprocessMode, value: reprocessMode.rawValue.capitalized) {
+                        ForEach(DictationMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue.capitalized).tag(mode)
+                        }
+                    }
+                    Text("Reprocessing edits text locally without audio, translation or AI.")
+                        .font(.callout).foregroundStyle(ink.caption)
+                    Button("Delete All…", role: .destructive) { pendingHistoryDeletion = .all }
+                        .disabled(model.history.isEmpty && model.lastTranscript == nil)
+                    statsSummary
+                }
+                .padding(.vertical, 10)
+            }
             if matches.isEmpty {
                 Text(model.history.isEmpty ? "No saved transcripts." : "No matching transcripts.")
                     .foregroundStyle(.secondary)
@@ -481,12 +437,12 @@ struct SettingsView: View {
             tabTitle("AI")
 
             settingsSection {
-                row("Polish with local model") {
-                    Toggle("", isOn: $workspace.draft.ollamaEnabled).labelsHidden().tint(G.teal)
+                row("Local polish") {
+                    Toggle("Local polish", isOn: $workspace.draft.ollamaEnabled).labelsHidden().tint(G.teal)
                 }
 
-                Text("Runs a local Ollama model after transcription and falls back to the original text if polish fails.")
-                    .font(.system(size: 10))
+                Text("Ollama edits your transcript on this Mac. If it fails, Flowy keeps the original.")
+                    .font(.callout)
                     .foregroundStyle(G.faint)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
@@ -511,14 +467,6 @@ struct SettingsView: View {
                         .foregroundStyle(G.warn)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
-                }
-
-                Divider().padding(.horizontal, 14)
-
-                row("Endpoint") {
-                    TextField("http://localhost:11434", text: $workspace.draft.ollamaEndpoint)
-                        .textFieldStyle(GlassField())
-                        .frame(width: 220)
                 }
 
                 Divider().padding(.horizontal, 14)
@@ -551,7 +499,12 @@ struct SettingsView: View {
 
                 Divider().padding(.horizontal, 14)
 
-                VStack(alignment: .leading, spacing: 8) {
+                DisclosureGroup("Advanced") {
+                    row("Endpoint") {
+                        TextField("http://localhost:11434", text: $workspace.draft.ollamaEndpoint)
+                            .textFieldStyle(GlassField())
+                            .frame(width: 220)
+                    }
                     Text("Custom prompt")
                         .font(.system(size: 13))
                         .foregroundStyle(G.text)
@@ -572,10 +525,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 14)
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Recommended models")
-                    .font(.system(size: 11))
-                    .foregroundStyle(G.faint)
+            DisclosureGroup("Recommended models") {
                 ForEach(OllamaManager.recommendedModels) { model in
                     recommendedModelRow(model)
                 }
@@ -585,15 +535,14 @@ struct SettingsView: View {
 
     private var systemTab: some View {
         VStack(alignment: .leading, spacing: 0) {
-            tabTitle("System")
+            tabTitle("Settings")
             HStack {
-                Text("Permissions").font(.headline)
+                Text(permissionSummary).foregroundStyle(ink.caption)
                 Spacer()
-                setupButton
+                setupButton.buttonStyle(.plain).foregroundStyle(ink.signal)
             }
-            .padding(.bottom, 12)
-            Text(permissionSummary).foregroundStyle(.secondary)
-                .padding(.bottom, 20)
+            .font(.callout)
+            .padding(.bottom, 16)
             settingsSection {
                 row("Launch at login") {
                     Toggle("", isOn: $workspace.draft.autostart).labelsHidden().tint(G.teal)
@@ -691,10 +640,6 @@ struct SettingsView: View {
 
     // MARK: – Shared components
 
-    private var canStartRecording: Bool {
-        model.status == .idle && model.permissions.recordingBlock(for: model.config.recognitionBackend) == nil
-    }
-
     private var permissionSummary: String {
         if !model.permissions.microphoneAuthorized { return "Microphone access needed." }
         if model.config.recognitionBackend == .apple && !model.permissions.speechAuthorized {
@@ -722,7 +667,12 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
-        .overlay(alignment: .top) { ink.rule.frame(height: 1) }
+        .background(G.fill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(ink.rule.opacity(contrast == .increased ? 1 : 0.35), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
     }
 
     private func row<C: View>(_ label: String, @ViewBuilder control: () -> C) -> some View {

@@ -86,11 +86,16 @@ struct LatestTranscriptRecovery: View {
         VStack(alignment: .leading, spacing: FloweyDesign.Space.related) {
             Text("Latest recording · this session").font(.headline).accessibilityAddTraits(.isHeader)
             if let result {
-                Text("Mode: \(result.mode.rawValue.capitalized)")
-                Text("Original").font(.headline)
-                Text(verbatim: result.original).textSelection(.enabled)
-                Text("Result").font(.headline)
                 Text(verbatim: result.text).textSelection(.enabled)
+                HStack {
+                    Button("Copy") { TextOutput.copyToClipboard(result.text) }
+                    Text(result.mode.rawValue.capitalized).foregroundStyle(.secondary)
+                }
+                if !result.original.utf16.elementsEqual(result.text.utf16) {
+                    DisclosureGroup("Original") {
+                        Text(verbatim: result.original).textSelection(.enabled)
+                    }
+                }
             } else {
                 Text("No recording available for recovery in this session.").foregroundStyle(.secondary)
             }
@@ -103,8 +108,6 @@ struct SettingsLanguageControls: View {
     var body: some View {
         let presented = workspace.entries
         VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
-            Text("Apple recognition uses the first 100 eligible vocabulary terms, not replacements or snippets. Whisper does not use these hints.")
-                .font(.callout).foregroundStyle(.secondary)
             LanguageToolsEditor(entries: presented, edits: workspace.editorBinding, onSave: { entry in
                 workspace.save(entry, replacing: presented.first { $0.id == entry.id })
             }, onRemove: { id in

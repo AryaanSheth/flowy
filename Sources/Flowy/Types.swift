@@ -26,9 +26,9 @@ enum AppStatus: String {
 
     var systemImageName: String {
         switch self {
-        case .idle: return "mic"
-        case .recording: return "record.circle.fill"
-        case .transcribing: return "waveform"
+        case .idle: return "waveform"
+        case .recording: return "waveform.circle.fill"
+        case .transcribing: return "ellipsis"
         }
     }
 }

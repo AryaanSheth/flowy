@@ -238,7 +238,7 @@ struct SetupPresentation: View {
             shortcutDetail(shortcut)
             detail("Delivery", delivery)
             rule
-            detail("Menu bar", "Click the microphone for Settings or Permissions & Setup. Flowy has no Dock icon.")
+            detail("Menu bar", "Click the waveform for Settings or Permissions & Setup. Flowy has no Dock icon.")
         }
     }
 
@@ -334,7 +334,7 @@ struct SetupPresentation: View {
         case let .available(instructions):
             return detail("Your shortcut", instructions)
         case .unavailable:
-            return detail("Shortcut unavailable", "Choose another shortcut in Flowy Settings → Record.")
+            return detail("Shortcut unavailable", "Choose another shortcut in Flowy → Dictation.")
         }
     }
 
@@ -423,7 +423,7 @@ struct SetupPresentation: View {
             Label(message, systemImage: "exclamationmark.triangle")
                 .font(FloweyDesign.TypeStyle.heading).foregroundStyle(ink.warning)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Go Back to check access, or change language or engine in Settings → Record.")
+            Text("Go Back to check access, or change language or engine in Flowy → Dictation.")
                 .foregroundStyle(ink.caption)
                 .fixedSize(horizontal: false, vertical: true)
         }

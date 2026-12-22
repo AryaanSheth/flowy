@@ -260,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "History", action: #selector(openHistory), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Transcribe File or Meeting…", action: #selector(openLocalWorkspace), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Permissions & Setup…", action: #selector(resumeSetup), keyEquivalent: ""))
         let startItem = NSMenuItem(title: "Start Recording", action: #selector(startRecording), keyEquivalent: "")
@@ -430,6 +431,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func openSettings() {
         onboardingController?.close()
         settingsController?.show()
+    }
+
+    @objc private func openHistory() {
+        onboardingController?.close()
+        settingsController?.show(page: .history)
     }
 
     @objc private func openLocalWorkspace() {

@@ -47,31 +47,37 @@ struct ValueMenu<Selection: Hashable, Options: View>: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case record = "Record", dictionary = "Dictionary", history = "History"
-    case capture = "Capture", ai = "Local AI", system = "System"
+    case dictation = "Dictation", dictionary = "Dictionary", history = "History"
+    case ai = "AI", system = "Settings"
 
     enum Group: String, CaseIterable, Identifiable {
-        case daily = "Daily", advanced = "Advanced"
+        case dictation = "Dictation", library = "Library", ai = "AI", settings = "Settings"
         var id: Self { self }
-        var firstPage: SettingsPage { self == .daily ? .record : .capture }
-    }
-
-    var id: Self { self }
-    var symbol: String {
-        switch self {
-        case .record: return "mic"
-        case .dictionary: return "book"
-        case .history: return "clock"
-        case .capture: return "waveform"
-        case .ai: return "cpu"
-        case .system: return "gearshape"
+        var firstPage: SettingsPage {
+            switch self {
+            case .dictation: return .dictation
+            case .library: return .history
+            case .ai: return .ai
+            case .settings: return .system
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .dictation: return "waveform"
+            case .library: return "books.vertical"
+            case .ai: return "sparkles"
+            case .settings: return "gearshape"
+            }
         }
     }
 
+    var id: Self { self }
     var group: Group {
         switch self {
-        case .record, .dictionary, .history: return .daily
-        case .capture, .ai, .system: return .advanced
+        case .dictation: return .dictation
+        case .dictionary, .history: return .library
+        case .ai: return .ai
+        case .system: return .settings
         }
     }
 }
@@ -88,29 +94,18 @@ struct SettingsNavigation: View {
 
     var body: some View {
         if rail {
-            destinations
+            VStack(spacing: 5) {
+                destinations
+                Spacer(minLength: 0)
+            }
+                .padding(.vertical, 16)
                 .frame(width: Self.railWidth)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Preferences page")
-                .accessibilityValue("\(selection.group.rawValue), \(selection.rawValue)")
+                .accessibilityValue(selection.rawValue)
         } else {
             HStack(spacing: 0) {
-                ForEach(SettingsPage.allCases) { page in
-                    let selected = page == selection
-                    Button { selection = page } label: {
-                        Image(systemName: page.symbol)
-                            .font(.system(size: 15, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? signal : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                            .background(selected ? signal.opacity(0.10) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(page.rawValue)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .help(page.rawValue)
-                }
+                destinations
             }
             .padding(.horizontal, FloweyDesign.Space.inset)
             .padding(.vertical, FloweyDesign.Space.related)
@@ -118,38 +113,23 @@ struct SettingsNavigation: View {
     }
 
     private var destinations: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: FloweyDesign.Space.section) {
-                ForEach(SettingsPage.Group.allCases) { section in
-                    VStack(alignment: .leading, spacing: FloweyDesign.Space.tight) {
-                        Text(section.rawValue)
-                            .font(FloweyDesign.TypeStyle.compact)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, FloweyDesign.Space.related)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(SettingsPage.allCases.filter { $0.group == section }) { page in
-                            let selected = page == selection
-                            Button { selection = page } label: {
-                                HStack(spacing: FloweyDesign.Space.related) {
-                                    Image(systemName: page.symbol).frame(width: 18).accessibilityHidden(true)
-                                    Text(page.rawValue)
-                                }
-                                .font(FloweyDesign.Instrument.text.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, FloweyDesign.Space.related)
-                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                                .foregroundStyle(selected ? signal : Color.primary)
-                                .background(selected ? signal.opacity(0.12) : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 9))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
+        ForEach(SettingsPage.Group.allCases) { section in
+            let selected = selection.group == section
+            Button { group.wrappedValue = section } label: {
+                HStack(spacing: 10) {
+                    if rail { Image(systemName: section.symbol).frame(width: 18).accessibilityHidden(true) }
+                    Text(section.rawValue)
                 }
+                .font(.system(size: rail ? 14 : 13, weight: selected ? .semibold : .regular))
+                .padding(.horizontal, rail ? 10 : 3)
+                .frame(maxWidth: .infinity, minHeight: rail ? 36 : 30, alignment: rail ? .leading : .center)
+                .foregroundStyle(selected ? signal : Color.primary.opacity(0.8))
+                .background(selected ? signal.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, FloweyDesign.Space.related)
-            .padding(.vertical, FloweyDesign.Space.inset)
+            .buttonStyle(.plain)
+            .padding(.horizontal, rail ? 10 : 0)
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 
@@ -206,9 +186,11 @@ struct SettingsShortcutEditor: View {
                 .padding(3)
                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
             }
-            Text(summary)
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if effective != RegisteredShortcut(keys: keys, mode: mode) {
+                Text(summary)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(FloweyDesign.Space.inset)
     }

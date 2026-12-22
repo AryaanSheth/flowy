@@ -6,7 +6,7 @@ struct LanguageToolsEditor: View {
 
         fileprivate var title: LocalizedStringKey {
             switch self {
-            case .vocabulary: return "Recognition vocabulary"
+            case .vocabulary: return "Vocabulary"
             case .replacement: return "Phrase replacements"
             case .snippet: return "Spoken snippets"
             }
@@ -14,7 +14,7 @@ struct LanguageToolsEditor: View {
 
         fileprivate var detail: LocalizedStringKey {
             switch self {
-            case .vocabulary: return "Names and terms to offer as recognition hints."
+            case .vocabulary: return "Apple Speech uses the first 100 eligible terms. Whisper ignores these hints."
             case .replacement: return "Correct a word or phrase in transcribed text."
             case .snippet: return "Give reusable text a spoken trigger."
             }
@@ -150,10 +150,6 @@ struct LanguageToolsEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: FloweyDesign.Space.section) {
-            Text("Language tools")
-                .font(FloweyDesign.TypeStyle.title)
-                .accessibilityAddTraits(.isHeader)
-
             ForEach(Kind.allCases, id: \.self) { kind in
                 if kind != .vocabulary { Divider() }
                 LanguageToolsSection(

@@ -27,15 +27,15 @@ final class Row9OffscreenNativeFixtureTests: XCTestCase {
                     defer { rig.tearDown() }
                     try capture(rig.surface, scenario, theme, width, height, in: output)
                 }
-                try capture(Row9SettingsCapture(page: .record), "settings-daily", theme, width, height, in: output)
-                try capture(Row9SettingsCapture(page: .capture), "settings-advanced",
+                try capture(Row9SettingsCapture(page: .dictation), "settings-daily", theme, width, height, in: output)
+                try capture(Row9SettingsCapture(page: .system), "settings-advanced",
                             theme, width, height, in: output)
             }
             let rig = makeScenario("denied")
             defer { rig.tearDown() }
             try capture(rig.surface, "denied", theme, 360, 520, in: output)
-            try capture(Row9SettingsCapture(page: .capture), "settings-advanced", theme, 440, 400, in: output)
-            try capture(Row9SettingsCapture(page: .record), "settings-daily", theme, 440, 400, in: output)
+            try capture(Row9SettingsCapture(page: .system), "settings-advanced", theme, 440, 400, in: output)
+            try capture(Row9SettingsCapture(page: .dictation), "settings-daily", theme, 440, 400, in: output)
         }
         XCTAssertFalse(app.isActive)
     }
@@ -123,7 +123,7 @@ private struct Row9SettingsCapture: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsNavigation(selection: $page)
             Divider()
-            if page.group == .advanced {
+            if page == .system {
                 SettingsCaptureOptions(draft: $draft)
             } else {
                 SettingsShortcutEditor(keys: $draft.hotkey, mode: $draft.hotkeyMode,

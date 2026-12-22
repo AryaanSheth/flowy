@@ -6,17 +6,20 @@ import XCTest
 final class WorkspaceNavigationTests: XCTestCase {
     @MainActor
     func testGroupReselectionPreservesPageAndSwitchUsesFirstPage() {
-        var selection = SettingsPage.history
+        var selection = SettingsPage.dictionary
         let navigation = SettingsNavigation(selection: Binding(get: { selection }, set: { selection = $0 }))
-        navigation.group.wrappedValue = .daily
+        navigation.group.wrappedValue = .library
+        XCTAssertEqual(selection, .dictionary)
+        navigation.group.wrappedValue = .dictation
+        XCTAssertEqual(selection, .dictation)
+        navigation.group.wrappedValue = .library
         XCTAssertEqual(selection, .history)
-        navigation.group.wrappedValue = .advanced
-        XCTAssertEqual(selection, .capture)
-        selection = .system
-        navigation.group.wrappedValue = .advanced
+        navigation.group.wrappedValue = .ai
+        XCTAssertEqual(selection, .ai)
+        navigation.group.wrappedValue = .settings
         XCTAssertEqual(selection, .system)
-        navigation.group.wrappedValue = .daily
-        XCTAssertEqual(selection, .record)
+        navigation.group.wrappedValue = .settings
+        XCTAssertEqual(selection, .system)
     }
 
     @MainActor

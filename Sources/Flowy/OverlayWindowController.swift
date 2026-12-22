@@ -145,7 +145,7 @@ private struct OverlayPill: View {
                 surface(in: Capsule(style: .circular)) {
                     signal
                         .font(.system(size: 14, weight: .semibold))
-                        .frame(width: min(availableWidth, state == .listening && !reduceMotion ? 96 : 56),
+                        .frame(width: min(availableWidth, state == .listening ? 76 : 56),
                                height: 30)
                 }
                 .accessibilityElement(children: .ignore)
@@ -174,11 +174,12 @@ private struct OverlayPill: View {
 
     @ViewBuilder private var signal: some View {
         switch state {
+        case .starting:
+            FloweyDesign.Wave(level: 0.35)
+                .stroke(ink.caption, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .frame(width: 30, height: 14)
         case .listening:
-            HStack(spacing: 7) {
-                Image(systemName: "mic.fill").foregroundStyle(ink.signal)
-                if !reduceMotion { meter }
-            }
+            meter
         case .preview:
             Image(systemName: "lock.fill").foregroundStyle(ink.signal)
         case .delivery(.inserted):
@@ -202,10 +203,10 @@ private struct OverlayPill: View {
         let level = model.level.isFinite ? min(max(model.level, 0), 1) : 0
         let colors = contrast != .increased && scheme == .dark
             ? [Instrument.blue, ink.signal, Color.white, ink.signal] : [ink.signal, ink.signal]
-        return FloweyDesign.Wave(level: level)
+        return FloweyDesign.Wave(level: reduceMotion ? 0.8 : level)
             .stroke(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing),
                     style: StrokeStyle(lineWidth: contrast == .increased ? 2 : 1.5, lineCap: .round))
             .frame(width: 52, height: 16)
-            .animation(.easeOut(duration: 0.09), value: level)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.09), value: level)
     }
 }

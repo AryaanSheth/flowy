@@ -2,14 +2,20 @@ import AppKit
 import SwiftUI
 
 @MainActor
+final class SettingsLocation: ObservableObject {
+    @Published var page: SettingsPage = .dictation
+}
+
+@MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let window: NSWindow
+    private let location = SettingsLocation()
 
     init(model: AppModel, shortcut: RegisteredShortcutState) {
         self.model = model
 
-        let content = SettingsView(model: model, shortcut: shortcut)
+        let content = SettingsView(model: model, shortcut: shortcut, location: location)
         let hostingView = NSHostingView(rootView: content)
         // Keep the window at its fixed contentRect. Without this, NSHostingView's
         // default sizing options let SwiftUI's content drive the window size, so a
@@ -17,7 +23,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // each time it's shown.
         hostingView.sizingOptions = []
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 560),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -38,7 +44,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
     }
 
-    func show() {
+    func show(page: SettingsPage? = nil) {
+        if let page { location.page = page }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
