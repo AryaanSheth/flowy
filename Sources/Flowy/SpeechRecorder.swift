@@ -39,6 +39,7 @@ final class SpeechRecorder {
     private var renew: ((Int) -> Void)?
     private var completed = ""
     private var previousWindow = ""
+    private var windowTimes: Range<TimeInterval>?
     private var consecutiveErrors = 0
     private var partial: ((String) -> Void)?
 
@@ -84,7 +85,7 @@ final class SpeechRecorder {
         self.recognizer = recognizer
         capture = input
         partial = onPartial
-        startRequest(recognizer, contextualStrings: contextualStrings, id: id)
+        let request = prepareRequest(contextualStrings)
         do {
             try input.start(onLevel: onLevel, interrupted: { [weak self, weak input] in
                 DispatchQueue.main.async {
@@ -92,6 +93,7 @@ final class SpeechRecorder {
                     self.finish(.failure(FlowyError.message("Microphone configuration changed")))
                 }
             }, append: inputRoute.append)
+            recognize(request, using: recognizer, id: id)
         } catch {
             cancel()
             throw error
@@ -99,6 +101,10 @@ final class SpeechRecorder {
     }
 
     private func startRequest(_ recognizer: SFSpeechRecognizer, contextualStrings: [String], id: Int) {
+        recognize(prepareRequest(contextualStrings), using: recognizer, id: id)
+    }
+
+    private func prepareRequest(_ contextualStrings: [String]) -> SFSpeechAudioBufferRecognitionRequest {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
@@ -107,11 +113,23 @@ final class SpeechRecorder {
         inputRoute.route(to: request)
         recognitionTask?.cancel()
         recognitionRequest = request
+        return request
+    }
+
+    private func recognize(_ request: SFSpeechAudioBufferRecognitionRequest, using recognizer: SFSpeechRecognizer, id: Int) {
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString ?? ""
+            let transcription = result?.bestTranscription
+            let text = transcription?.formattedString ?? ""
+            let times: Range<TimeInterval>?
+            if let first = transcription?.segments.first, let last = transcription?.segments.last,
+               first.timestamp >= 0, last.timestamp + last.duration > first.timestamp {
+                times = first.timestamp..<(last.timestamp + last.duration)
+            } else {
+                times = nil
+            }
             let final = result?.isFinal == true
             DispatchQueue.main.async {
-                self?.receive(text, final: final, generation: id, error: error)
+                self?.receive(text, final: final, generation: id, error: error, times: times)
             }
         }
     }
@@ -125,18 +143,27 @@ final class SpeechRecorder {
         return generation
     }
 
-    func receive(_ text: String, final: Bool, generation id: Int, error: Error? = nil) {
+    func receive(_ text: String, final: Bool, generation id: Int, error: Error? = nil,
+                 times: Range<TimeInterval>? = nil) {
         guard generation == id, completion != nil else { return }
         let usable = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let changed = usable && !text.utf16.elementsEqual(bestText.utf16)
+        let newAudio = times.flatMap { next in
+            windowTimes.map { prior in next.lowerBound >= prior.upperBound && next.lowerBound > prior.lowerBound + 0.25 }
+        } ?? false
+        let changed = usable && (newAudio || !text.utf16.elementsEqual(bestText.utf16))
         if changed {
-            if bestText.count > 96, text.count + 48 < bestText.count {
+            if newAudio {
+                completed = transcript
+                previousWindow = ""
+            } else if (bestText.count > 96 && text.count + 48 < bestText.count) ||
+                        ((times == nil || windowTimes == nil) && Self.lostOpening(bestText, text)) {
                 previousWindow = currentWindow
             }
-            if !previousWindow.isEmpty && text.hasPrefix(previousWindow) { previousWindow = "" }
+            if !previousWindow.isEmpty && text.lowercased().hasPrefix(previousWindow.lowercased()) { previousWindow = "" }
             bestText = text
             consecutiveErrors = 0
         }
+        if usable { windowTimes = times }
         if (final || error != nil), !stopping, let renew {
             if let error, !final, !usable, bestText.isEmpty,
                !((error as NSError).domain == "kAFAssistantErrorDomain" && (error as NSError).code == 1110) {
@@ -149,6 +176,7 @@ final class SpeechRecorder {
             completed = transcript
             previousWindow = ""
             bestText = ""
+            windowTimes = nil
             generation &+= 1
             renew(generation)
             if !completed.isEmpty { partial?(completed) }
@@ -166,17 +194,46 @@ final class SpeechRecorder {
         Self.join(completed, currentWindow)
     }
 
+    private static func lostOpening(_ old: String, _ next: String) -> Bool {
+        guard old.utf8.count >= 20, next.utf8.count * 2 < old.utf8.count else { return false }
+        let words = old.split(whereSeparator: \.isWhitespace)
+        guard words.count >= 5 else { return false }
+        let prefix = words.prefix(2).joined(separator: " ").lowercased()
+        return !next.lowercased().hasPrefix(prefix)
+    }
+
     private var currentWindow: String {
         if previousWindow.isEmpty || bestText.isEmpty {
             return previousWindow + bestText
-        } else if previousWindow.hasSuffix(bestText) || previousWindow.hasPrefix(bestText) {
+        } else if previousWindow.lowercased().hasSuffix(bestText.lowercased()) ||
+                    previousWindow.lowercased().hasPrefix(bestText.lowercased()) {
             return previousWindow
+        } else if let overlap = Self.overlappingTail(previousWindow, bestText) {
+            return overlap
         } else if let tail = StreamingContinuationPlanner.continuationText(
             committed: previousWindow, resetTarget: bestText, maxLiveRollbackCharacters: 48
         ) {
             return previousWindow + tail
         }
         return Self.join(previousWindow, bestText)
+    }
+
+    private static func overlappingTail(_ earlier: String, _ later: String) -> String? {
+        let left = earlier.split(whereSeparator: \.isWhitespace)
+        let right = later.split(whereSeparator: \.isWhitespace)
+        let count = min(left.count, right.count, 48)
+        guard count >= 2 else { return nil }
+        func key(_ value: Substring) -> String {
+            value.trimmingCharacters(in: .punctuationCharacters).lowercased()
+        }
+        let suffix = left.suffix(count).map(key)
+        let prefix = right.prefix(count).map(key)
+        for length in stride(from: count, through: 2, by: -1) {
+            if suffix.suffix(length).elementsEqual(prefix.prefix(length)) {
+                return String(earlier[..<left[left.count - length].startIndex]) + later
+            }
+        }
+        return nil
     }
 
     private static func join(_ first: String, _ second: String) -> String {
@@ -217,6 +274,7 @@ final class SpeechRecorder {
         partial = nil
         bestText = ""
         previousWindow = ""
+        windowTimes = nil
         completed = ""
         consecutiveErrors = 0
         renew = nil

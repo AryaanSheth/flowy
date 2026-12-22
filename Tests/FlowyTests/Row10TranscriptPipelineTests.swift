@@ -2,6 +2,35 @@ import XCTest
 @testable import Flowy
 
 final class Row10TranscriptPipelineTests: XCTestCase {
+    @MainActor
+    func testDefaultPolishCannotDropTheOpeningOrChangeASavedName() async {
+        var config = AppConfig()
+        config.ollamaEnabled = true
+        config.vocabulary = ["McKenzie"]
+        let pipeline = TranscriptPipeline(config: config, bundleID: nil)
+        let raw = "I like the first option but please check with McKenzie before confirming the venue"
+        var attempts = 0
+        for candidate in ["Confirm the venue.", raw.replacingOccurrences(of: "McKenzie", with: "Kenzie")] {
+            let result = await pipeline.finish(raw, current: { config }, polish: { _, _ in
+                attempts += 1
+                return candidate
+            }, translate: nil)
+            XCTAssertEqual(result?.text, raw)
+            XCTAssertEqual(result?.original, raw)
+        }
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testPersonalSpellingsRespectWholeWordsReplacementsAndRawMode() {
+        var config = AppConfig(dictionary: ["project lighthouse": "Project Beacon"], recognitionLocaleIdentifier: "en-US")
+        config.vocabulary = ["McKenzie", "Flowy", "Project Lighthouse"]
+        let phrase = "I like mckenzie, but flowy and flowyish differ from project lighthouse"
+        XCTAssertEqual(TranscriptPipeline(config: config, bundleID: nil).local(phrase).text,
+                       "I like McKenzie, but Flowy and flowyish differ from Project Beacon")
+        config.selectedMode = .raw
+        XCTAssertEqual(TranscriptPipeline(config: config, bundleID: nil).local(phrase).text, phrase)
+    }
+
     private let noRequest: TranscriptPipeline.Processor = { _, _ in
         XCTFail("Unexpected optional request")
         throw CancellationError()

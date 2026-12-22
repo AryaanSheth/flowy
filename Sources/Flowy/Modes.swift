@@ -20,7 +20,12 @@ struct TranscriptPipeline {
     init(config: AppConfig, bundleID: String?) {
         let snapshot = config.sanitized()
         self.config = snapshot
-        phrases = SpokenPhrases(dictionary: snapshot.dictionary, snippets: snapshot.snippets)
+        var replacements = snapshot.dictionary
+        for name in snapshot.vocabulary where name.contains(where: \.isUppercase) {
+            let key = name.lowercased()
+            if replacements[key] == nil { replacements[key] = name }
+        }
+        phrases = SpokenPhrases(dictionary: replacements, snippets: snapshot.snippets)
         mode = snapshot.selectedMode
             ?? bundleID.flatMap { snapshot.appModes[$0.lowercased()] }
             ?? snapshot.defaultMode
@@ -98,7 +103,7 @@ struct TranscriptPipeline {
             let input = text
             let value = await Self.bounded(budget) { try await polish(input, prompt) }
             guard let now = current(), !Task.isCancelled else { return nil }
-            if now.ollamaEnabled, let value { text = value }
+            if now.ollamaEnabled, let value, preservesContent(input, value) { text = value }
         }
         if optional, config.experimentalFeaturesEnabled, config.translationEnabled,
            let now = current(), now.experimentalFeaturesEnabled, now.translationEnabled, let translate {
@@ -109,6 +114,19 @@ struct TranscriptPipeline {
         }
         guard current() != nil, !Task.isCancelled else { return nil }
         return TranscriptResult(original: raw, text: text, mode: mode)
+    }
+
+    private func preservesContent(_ input: String, _ output: String) -> Bool {
+        guard mode == .legacy, config.activeToneID == nil,
+              config.ollamaPrompt == AppConfig.defaultOllamaPrompt else { return true }
+        let words = input.split(whereSeparator: \.isWhitespace)
+        if words.count >= 12, output.split(whereSeparator: \.isWhitespace).count * 2 < words.count {
+            return false
+        }
+        for term in contextualStrings where input.localizedCaseInsensitiveContains(term) {
+            if !output.localizedCaseInsensitiveContains(term) { return false }
+        }
+        return true
     }
 
     /// A task group would wait for a noncooperative provider even after timeout.

@@ -5,6 +5,45 @@ import XCTest
 
 final class SessionDeliveryTests: XCTestCase {
     @MainActor
+    func testFreshAudioPreservesOpeningButSameAudioCanCorrectAName() async {
+        let recorder = SpeechRecorder()
+        var delivered: String?
+        let id = recorder.begin(renew: { _ in XCTFail("Stopped") }) { delivered = try? $0.get() }
+        recorder.receive("Ask Mariah", final: false, generation: id, times: 0..<1.1)
+        recorder.receive("Ask Maya", final: false, generation: id, times: 0..<1.2)
+        recorder.receive("if she likes the blue version, but not the orange one", final: false,
+                         generation: id, times: 2..<6)
+        recorder.stop()
+        recorder.receive("if she likes the blue version, but not the orange one?", final: true,
+                         generation: id, times: 2..<6.1)
+        XCTAssertEqual(delivered, "Ask Maya if she likes the blue version, but not the orange one?")
+    }
+
+    @MainActor
+    func testWindowOverlapKeepsOnlyOneCopyOfRepeatedPhrase() async {
+        let recorder = SpeechRecorder()
+        var delivered: String?
+        let id = recorder.begin { delivered = try? $0.get() }
+        recorder.receive("I was planning to meet everyone at the station", final: false, generation: id)
+        recorder.receive("the station", final: false, generation: id)
+        recorder.stop()
+        recorder.receive("the station before the evening train leaves.", final: true, generation: id)
+        XCTAssertEqual(delivered, "I was planning to meet everyone at the station before the evening train leaves.")
+    }
+
+    @MainActor
+    func testOpeningSurvivesShortWindowResetAndLatePunctuation() async {
+        let recorder = SpeechRecorder()
+        var delivered: String?
+        let id = recorder.begin(renew: { _ in XCTFail("Stopped") }) { delivered = try? $0.get() }
+        recorder.receive("Tell Maya I like the first proposal but not the second", final: false, generation: id)
+        recorder.receive("before", final: false, generation: id)
+        recorder.stop()
+        recorder.receive("before we sign it.", final: true, generation: id)
+        XCTAssertEqual(delivered, "Tell Maya I like the first proposal but not the second before we sign it.")
+    }
+
+    @MainActor
     func testManualStopKeepsPartialWhenContinuousRecognizerReturnsEmptyFinal() async {
         let recorder = SpeechRecorder()
         var result: String?
