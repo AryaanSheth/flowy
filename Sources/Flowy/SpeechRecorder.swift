@@ -1,8 +1,31 @@
 import AVFoundation
 import Speech
 
+private final class SpeechInput {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func route(to next: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock()
+        request = next
+        lock.unlock()
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        request?.append(buffer)
+    }
+}
+
 @MainActor
 final class SpeechRecorder {
+    struct Interrupted: LocalizedError {
+        let text: String
+        let reason: String
+        var errorDescription: String? { reason }
+    }
+
     private var capture: AudioCapture?
     private var recognizer: SFSpeechRecognizer?
     private var generation = 0
@@ -12,9 +35,11 @@ final class SpeechRecorder {
     private var bestText = ""
     private var stopping = false
     private var finalTimeout: DispatchWorkItem?
-    private var vadCallback: (() -> Void)?
-    private var vadSilenceTimeout: TimeInterval = 0.6
-    private var vadWorkItem: DispatchWorkItem?
+    private let inputRoute = SpeechInput()
+    private var renew: ((Int) -> Void)?
+    private var completed = ""
+    private var previousWindow = ""
+    private var consecutiveErrors = 0
     private var partial: ((String) -> Void)?
 
     func warmUpRecognizer(localeIdentifier: String? = nil) {
@@ -38,8 +63,6 @@ final class SpeechRecorder {
         contextualStrings: [String] = [],
         onPartial: ((String) -> Void)? = nil,
         onLevel: ((Double) -> Void)? = nil,
-        onVADStop: (() -> Void)? = nil,
-        vadSilenceSeconds: TimeInterval = 0.6,
         completion: @escaping (Result<String, Error>) -> Void
     ) throws {
         guard self.completion == nil else { throw FlowyError.message("Recording already active") }
@@ -55,17 +78,34 @@ final class SpeechRecorder {
             throw FlowyError.message("macOS Speech Recognition is unavailable. Enable Siri and Dictation in System Settings, then try again.")
         }
         let input = try AudioCapture(deviceUID: deviceUID)
-        let id = begin(completion: completion)
+        let id = begin(renew: { [weak self] id in
+            self?.startRequest(recognizer, contextualStrings: contextualStrings, id: id)
+        }, completion: completion)
         self.recognizer = recognizer
         capture = input
         partial = onPartial
-        vadCallback = onVADStop
-        vadSilenceTimeout = vadSilenceSeconds
+        startRequest(recognizer, contextualStrings: contextualStrings, id: id)
+        do {
+            try input.start(onLevel: onLevel, interrupted: { [weak self, weak input] in
+                DispatchQueue.main.async {
+                    guard let self, let input, self.capture === input, !self.stopping else { return }
+                    self.finish(.failure(FlowyError.message("Microphone configuration changed")))
+                }
+            }, append: inputRoute.append)
+        } catch {
+            cancel()
+            throw error
+        }
+    }
+
+    private func startRequest(_ recognizer: SFSpeechRecognizer, contextualStrings: [String], id: Int) {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
         if !contextualStrings.isEmpty { request.contextualStrings = contextualStrings }
         request.requiresOnDeviceRecognition = true
+        inputRoute.route(to: request)
+        recognitionTask?.cancel()
         recognitionRequest = request
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString ?? ""
@@ -74,55 +114,81 @@ final class SpeechRecorder {
                 self?.receive(text, final: final, generation: id, error: error)
             }
         }
-        do {
-            try input.start(onLevel: onLevel, interrupted: { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self, self.generation == id, !self.stopping else { return }
-                    self.finish(.failure(FlowyError.message("Microphone configuration changed")))
-                }
-            }, append: { request.append($0) })
-        } catch {
-            cancel()
-            throw error
-        }
     }
 
-    func begin(completion: @escaping (Result<String, Error>) -> Void) -> Int {
+    func begin(renew: ((Int) -> Void)? = nil, completion: @escaping (Result<String, Error>) -> Void) -> Int {
         cancel()
         generation &+= 1
         self.completion = completion
+        self.renew = renew
         stopping = false
         return generation
     }
 
     func receive(_ text: String, final: Bool, generation id: Int, error: Error? = nil) {
         guard generation == id, completion != nil else { return }
-        if final {
-            finish(.success(text))
-            return
-        }
-        let changed = text != bestText && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if changed { bestText = text }
-        if let error {
-            finish(stopping && !bestText.isEmpty ? .success(bestText) : .failure(error))
-        } else if changed && !stopping {
-            partial?(text)
-            guard let callback = vadCallback else { return }
-            vadWorkItem?.cancel()
-            let item = DispatchWorkItem { [weak self] in
-                guard let self, self.generation == id, self.completion != nil, !self.stopping else { return }
-                self.vadCallback = nil
-                callback()
+        let usable = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let changed = usable && !text.utf16.elementsEqual(bestText.utf16)
+        if changed {
+            if bestText.count > 96, text.count + 48 < bestText.count {
+                previousWindow = currentWindow
             }
-            vadWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + vadSilenceTimeout, execute: item)
+            if !previousWindow.isEmpty && text.hasPrefix(previousWindow) { previousWindow = "" }
+            bestText = text
+            consecutiveErrors = 0
         }
+        if (final || error != nil), !stopping, let renew {
+            if let error, !final, !usable, bestText.isEmpty,
+               !((error as NSError).domain == "kAFAssistantErrorDomain" && (error as NSError).code == 1110) {
+                consecutiveErrors += 1
+                if consecutiveErrors > 2 {
+                    finish(.failure(error))
+                    return
+                }
+            }
+            completed = transcript
+            previousWindow = ""
+            bestText = ""
+            generation &+= 1
+            renew(generation)
+            if !completed.isEmpty { partial?(completed) }
+        } else if final {
+            let emptyFinal = !usable && completed.isEmpty && previousWindow.isEmpty && bestText.count <= 96
+            finish(.success(emptyFinal ? "" : transcript))
+        } else if let error {
+            finish(stopping && !transcript.isEmpty ? .success(transcript) : .failure(error))
+        } else if changed && !stopping {
+            partial?(transcript)
+        }
+    }
+
+    private var transcript: String {
+        Self.join(completed, currentWindow)
+    }
+
+    private var currentWindow: String {
+        if previousWindow.isEmpty || bestText.isEmpty {
+            return previousWindow + bestText
+        } else if previousWindow.hasSuffix(bestText) || previousWindow.hasPrefix(bestText) {
+            return previousWindow
+        } else if let tail = StreamingContinuationPlanner.continuationText(
+            committed: previousWindow, resetTarget: bestText, maxLiveRollbackCharacters: 48
+        ) {
+            return previousWindow + tail
+        }
+        return Self.join(previousWindow, bestText)
+    }
+
+    private static func join(_ first: String, _ second: String) -> String {
+        guard !first.isEmpty, !second.isEmpty else { return first + second }
+        let space = first.last?.isWhitespace != true && second.first?.isWhitespace != true &&
+            second.first?.isPunctuation != true
+        return first + (space ? " " : "") + second
     }
 
     func stop() {
         guard completion != nil, !stopping else { return }
         stopping = true
-        vadWorkItem?.cancel()
         capture?.stop()
         recognitionRequest?.endAudio()
         let id = generation
@@ -133,26 +199,32 @@ final class SpeechRecorder {
 
     func expire(generation id: Int) {
         guard generation == id, completion != nil, stopping else { return }
-        finish(.success(bestText))
+        finish(.success(transcript))
     }
 
     private func finish(_ result: Result<String, Error>) {
         guard let callback = completion else { return }
+        let recovered = result.mapError { error -> Error in
+            guard !transcript.isEmpty else { return error }
+            return Interrupted(text: transcript, reason: error.localizedDescription)
+        }
         cancel()
-        callback(result)
+        callback(recovered)
     }
 
     func cancel() {
         completion = nil
         partial = nil
         bestText = ""
-        vadCallback = nil
-        vadWorkItem?.cancel()
-        vadWorkItem = nil
+        previousWindow = ""
+        completed = ""
+        consecutiveErrors = 0
+        renew = nil
         finalTimeout?.cancel()
         finalTimeout = nil
         capture?.stop()
         capture = nil
+        inputRoute.route(to: nil)
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest = nil

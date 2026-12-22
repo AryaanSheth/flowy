@@ -65,7 +65,7 @@ struct AppConfig: Codable, Equatable {
         translationTargetLanguage: String = "en",
         feedbackSoundsEnabled: Bool = true,
         activeMenuBarLabelEnabled: Bool = true,
-        vadEnabled: Bool = true,
+        vadEnabled: Bool = false,
         vadSilenceSeconds: Double = 0.6,
         vadSpeechThresholdDB: Double = -25.0,
         ollamaEnabled: Bool = false,
@@ -173,7 +173,7 @@ struct AppConfig: Codable, Equatable {
         translationTargetLanguage = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguage) ?? "en"
         feedbackSoundsEnabled = try c.decodeIfPresent(Bool.self, forKey: .feedbackSoundsEnabled) ?? true
         activeMenuBarLabelEnabled = try c.decodeIfPresent(Bool.self, forKey: .activeMenuBarLabelEnabled) ?? true
-        vadEnabled = try c.decodeIfPresent(Bool.self, forKey: .vadEnabled) ?? true
+        vadEnabled = try c.decodeIfPresent(Bool.self, forKey: .vadEnabled) ?? false
         vadSilenceSeconds = try c.decodeIfPresent(Double.self, forKey: .vadSilenceSeconds) ?? 0.6
         if decodedSchemaVersion < 4, abs(vadSilenceSeconds - 1.5) < 0.001 {
             vadSilenceSeconds = 0.6
@@ -253,6 +253,7 @@ struct AppConfig: Codable, Equatable {
             next.inputDevice = nil
         }
 
+        next.vadEnabled = false
         next.maxRecordingSecs = min(300, max(5, next.maxRecordingSecs))
         next.historySize = min(200, max(1, next.historySize))
         next.vadSilenceSeconds = min(5.0, max(0.5, next.vadSilenceSeconds))

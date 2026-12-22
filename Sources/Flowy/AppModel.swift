@@ -99,7 +99,6 @@ final class AppModel: ObservableObject {
     private var activeSession: RecordingSession?
     private var output: TextOutput?
     private var capturedBundleID: String?
-    private var recordingTimeout: DispatchWorkItem?
     private var statsTick: DispatchWorkItem?
     private var recordingStartedAt: Date?
     private var recordingStoppedAt: Date?
@@ -317,13 +316,6 @@ final class AppModel: ObservableObject {
                     completion: completion
                 )
             } else {
-                let vadStop: (() -> Void)? = config.vadEnabled ? { [weak self] in
-                    Task { @MainActor in
-                        guard self?.activeSession === session else { return }
-                        FlowyLog.info("VAD silence detected — stopping recording")
-                        self?.stopRecording()
-                    }
-                } : nil
                 try speechRecorder.start(
                     deviceUID: config.inputDevice,
                     localeIdentifier: config.recognitionLocaleIdentifier,
@@ -337,8 +329,6 @@ final class AppModel: ObservableObject {
                         }
                     },
                     onLevel: onLevel,
-                    onVADStop: vadStop,
-                    vadSilenceSeconds: config.vadSilenceSeconds,
                     completion: completion
                 )
             }
@@ -346,7 +336,6 @@ final class AppModel: ObservableObject {
             FlowyLog.info("Recording started \(engine)inputDevice=\(config.inputDevice ?? "default")")
             setStatus(.recording)
             onRecordingHUD?(.listening)
-            scheduleRecordingTimeout(session)
             if session.destination == .dictation { scheduleStatsTick() }
         } catch {
             activeSession = nil
@@ -360,8 +349,6 @@ final class AppModel: ObservableObject {
     func stopRecording() {
         guard status == .recording, let session = activeSession else { return }
         FlowyLog.info("Recording stop requested")
-        recordingTimeout?.cancel()
-        recordingTimeout = nil
         beginTranscription(session)
         if session.backend == .whisper {
             whisperRecorder.stop()
@@ -409,21 +396,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func scheduleRecordingTimeout(_ session: RecordingSession) {
-        recordingTimeout?.cancel()
-        let item = DispatchWorkItem { [weak self] in
-            Task { @MainActor in
-                guard self?.activeSession === session else { return }
-                self?.stopRecording()
-            }
-        }
-        recordingTimeout = item
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + .seconds(config.maxRecordingSecs),
-            execute: item
-        )
-    }
-
     private func scheduleStatsTick() {
         statsTick?.cancel()
         guard status == .recording, let session = activeSession else { return }
@@ -443,8 +415,6 @@ final class AppModel: ObservableObject {
         defer {
             if output === destination { resetRecording() }
         }
-        recordingTimeout?.cancel()
-        recordingTimeout = nil
         if session.destination == .dictation, status == .recording {
             beginTranscription(session)
         }
@@ -457,6 +427,17 @@ final class AppModel: ObservableObject {
             onRecordingHUD?(.preview)
         case .failure(let message):
             lastError = message
+            if session.destination == .dictation, case .failure(let error) = result,
+               let interrupted = error as? SpeechRecorder.Interrupted {
+                let text = interrupted.text
+                lastTranscript = TranscriptResult(original: text, text: text, mode: .raw)
+                latestHistoryID = nil
+                if session.pipeline?.config.saveTranscriptHistory == true && config.saveTranscriptHistory {
+                    let entry = HistoryEntry(text: text)
+                    if updateHistory(.append(entry, limit: config.historySize)) { latestHistoryID = entry.id }
+                }
+                lastError = "\(message) Partial text is in Library → History."
+            }
             onRecordingHUD?(.recognitionFailed)
             if session.destination == .dictation { FlowyLog.error("Speech failed: \(message)") }
         case .dictation(let text):
@@ -518,8 +499,6 @@ final class AppModel: ObservableObject {
     private func resetRecording() {
         processing?.cancel()
         processing = nil
-        recordingTimeout?.cancel()
-        recordingTimeout = nil
         capturedBundleID = nil
         output = nil
         recordingStartedAt = nil

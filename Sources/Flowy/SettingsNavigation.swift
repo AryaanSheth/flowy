@@ -219,13 +219,6 @@ struct SettingsCaptureOptions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: FloweyDesign.Space.inset) {
-            Stepper("Maximum duration: \(draft.maxRecordingSecs) s",
-                    value: $draft.maxRecordingSecs, in: 5...300, step: 5)
-            Toggle("Auto-stop on silence", isOn: $draft.vadEnabled)
-            if draft.vadEnabled {
-                Stepper("Silence delay: \(draft.vadSilenceSeconds, specifier: "%.1f") s",
-                        value: $draft.vadSilenceSeconds, in: 0.5...5.0, step: 0.1)
-            }
             VStack(alignment: .leading, spacing: FloweyDesign.Space.tight) {
                 Toggle("Live text streaming", isOn: $draft.liveStreamingEnabled)
                 Text("In supported fields, Apple recognition can insert partial words while you speak.")

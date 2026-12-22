@@ -4,6 +4,88 @@ import XCTest
 @testable import Flowy
 
 final class SessionDeliveryTests: XCTestCase {
+    @MainActor
+    func testRecognitionBoundariesDoNotStopCaptureOrLosePriorSegments() async throws {
+        let recorder = SpeechRecorder()
+        var ids = [Int]()
+        var results = [String]()
+        let first = recorder.begin(renew: { ids.append($0) }) { result in
+            results.append((try? result.get()) ?? "unexpected failure")
+        }
+        recorder.receive("One.", final: true, generation: first)
+        let second = try XCTUnwrap(ids.last)
+        recorder.receive("Duplicate", final: true, generation: first)
+        recorder.receive("Two.", final: false, generation: second)
+        recorder.receive("", final: false, generation: second, error: FlowyError.message("Interrupted"))
+        let third = try XCTUnwrap(ids.last)
+        XCTAssertNotEqual(third, second)
+        recorder.receive("Three", final: false, generation: third)
+        XCTAssertTrue(results.isEmpty)
+        recorder.stop()
+        recorder.receive("Three.", final: true, generation: third)
+        recorder.expire(generation: third)
+        XCTAssertEqual(results, ["One. Two. Three."])
+    }
+
+    @MainActor
+    func testLongPausesAndCancellationCannotEndOrLeakIntoNextDictation() async {
+        let recorder = SpeechRecorder()
+        var current = 0
+        var results = [String]()
+        current = recorder.begin(renew: { current = $0 }) { _ in XCTFail("Unexpected completion") }
+        recorder.receive("private", final: true, generation: current)
+        for _ in 0..<6 {
+            let old = current
+            recorder.receive("", final: false, generation: old,
+                             error: NSError(domain: "kAFAssistantErrorDomain", code: 1110))
+            XCTAssertNotEqual(current, old)
+        }
+        recorder.cancel()
+        let next = recorder.begin { results.append((try? $0.get()) ?? "") }
+        recorder.receive("late", final: true, generation: current)
+        recorder.receive("fresh", final: false, generation: next)
+        recorder.stop()
+        recorder.expire(generation: next)
+        XCTAssertEqual(results, ["fresh"])
+    }
+
+    @MainActor
+    func testRepeatedRecognizerFailureReturnsRecoverableTextWithoutSuccessfulDelivery() async {
+        let recorder = SpeechRecorder()
+        var current = 0
+        var recovered: String?
+        current = recorder.begin(renew: { current = $0 }) { result in
+            guard case .failure(let error) = result else { return XCTFail("Unexpected automatic delivery") }
+            recovered = (error as? SpeechRecorder.Interrupted)?.text
+        }
+        recorder.receive("keep these words", final: true, generation: current)
+        for _ in 0..<3 {
+            recorder.receive("", final: false, generation: current, error: FlowyError.message("Unavailable"))
+        }
+        XCTAssertEqual(recovered, "keep these words")
+    }
+
+    @MainActor
+    func testRecognizerRollbackDoesNotEraseLongDictationAtStop() async {
+        let recorder = SpeechRecorder()
+        let first = "Yesterday we walked from the station to the harbor and counted the blue boats along the pier before going to lunch."
+        let field = Field()
+        let stream = StreamingInjector(field: field)
+        var delivered = [String]()
+        let id = recorder.begin { result in
+            guard let text = try? result.get() else { return XCTFail("Expected recovered text") }
+            delivered.append(text)
+            XCTAssertEqual(stream.finish(text), .inserted)
+        }
+        stream.update(to: first)
+        recorder.receive(first, final: false, generation: id)
+        recorder.receive("Then we left", final: false, generation: id)
+        recorder.stop()
+        recorder.receive("Then we left.", final: true, generation: id)
+        XCTAssertEqual(delivered, [first + " Then we left."])
+        XCTAssertEqual(field.value as String, "🌿" + first + " Then we left.!")
+    }
+
     func testWhisperFlushesTailAndRejectsChangedFormatAndSilence() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800))

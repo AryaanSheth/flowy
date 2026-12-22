@@ -72,6 +72,12 @@ final class FlowyLogicTests: XCTestCase {
         )
     }
 
+    func testCorrectionKeepsCompletedSentencesEvenWhenTheirWordsMatchTheReplacement() {
+        let beginning = "Send it to the planning team. Keep the notes private. "
+        XCTAssertEqual(AmendmentRewriter.apply(beginning + "Tuesday, no wait, send it to Priya"),
+                       beginning + "send it to Priya")
+    }
+
     func testLegacyConfigDecodesAndMigratesToCurrentSchema() throws {
         let json = """
         {

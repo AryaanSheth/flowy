@@ -44,7 +44,12 @@ enum AmendmentRewriter {
         }
         guard let range = bestRange else { return text }
 
-        let pre = String(text[..<range.lowerBound])
+        let before = text[..<range.lowerBound]
+        let start = before.lastIndex(where: { ".!?\n。！？".contains($0) }).map {
+            before.index(after: $0)
+        } ?? before.startIndex
+        let clause = before[start...].drop(while: \.isWhitespace)
+        let pre = String(clause)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let post = String(text[range.upperBound...])
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,7 +57,7 @@ enum AmendmentRewriter {
 
         guard pre.utf8.count + post.utf8.count <= 8192,
               tokens(pre).count * tokens(post).count <= 65_536 else { return text }
-        return merge(pre: pre, post: post)
+        return String(before[..<clause.startIndex]) + merge(pre: pre, post: post)
     }
 
     // LCS-based merge: finds the longest common subsequence of words between

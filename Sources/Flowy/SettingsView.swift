@@ -308,7 +308,7 @@ struct SettingsView: View {
                 }
 
                 if draft.recognitionBackend == .whisper {
-                    Text("Whisper downloads the selected model on first use. No Speech permission, live streaming, live WPM or auto-stop on silence.")
+                    Text("Whisper downloads the selected model on first use and transcribes locally after you stop.")
                         .font(.system(size: 10))
                         .foregroundStyle(G.faint)
                         .padding(.horizontal, 14)
