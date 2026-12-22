@@ -79,21 +79,12 @@ struct SettingsView: View {
 
             VStack(spacing: 0) {
                 header
-                GeometryReader { proxy in
-                    // Keep the minimum window's full editing width beside the rail.
-                    let rail = proxy.size.width >= 440 + SettingsNavigation.railWidth
-                    let layout = rail ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-                    layout {
-                        SettingsNavigation(selection: $tab, rail: rail, signal: ink.signal)
-                            .frame(maxWidth: rail ? nil : .infinity)
-                            .background(Color.black.opacity(scheme == .dark ? 0.20 : 0.03))
-                            .overlay(alignment: rail ? .trailing : .bottom) {
-                                ink.rule.frame(width: rail ? 1 : nil, height: rail ? nil : 1)
-                            }
-                        content
-                    }
+                if tab == .record {
+                    recordTab
+                } else {
+                    workspaceContent
                 }
-                if !workspace.message.isEmpty || model.lastError != nil { footer }
+                if !workspace.message.isEmpty || (model.lastError != nil && tab != .record) { footer }
             }
         }
         .onAppear {
@@ -107,6 +98,22 @@ struct SettingsView: View {
         .onChange(of: draft) { _ in scheduleAutosave() }
     }
 
+    private var workspaceContent: some View {
+        GeometryReader { proxy in
+            let rail = proxy.size.width >= 440 + SettingsNavigation.railWidth
+            let layout = rail ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                SettingsNavigation(selection: $tab, rail: rail, signal: ink.signal)
+                    .frame(maxWidth: rail ? nil : .infinity)
+                    .background(Color.black.opacity(scheme == .dark ? 0.20 : 0.03))
+                    .overlay(alignment: rail ? .trailing : .bottom) {
+                        ink.rule.frame(width: rail ? 1 : nil, height: rail ? nil : 1)
+                    }
+                settingsContent
+            }
+        }
+    }
+
     // MARK: – Header
     private var header: some View {
         HStack(spacing: 10) {
@@ -117,26 +124,48 @@ struct SettingsView: View {
 
             Spacer()
 
-            HStack(spacing: 5) {
-                Circle().fill(statusDot).frame(width: 5, height: 5)
-                Text(model.status.label.capitalized)
-                    .font(FloweyDesign.Instrument.label)
-                    .foregroundStyle(ink.caption)
+            if tab == .record {
+                ForEach([SettingsPage.history, .dictionary, .capture]) { destination in
+                    let name = destination == .capture ? "Recording settings" : destination.rawValue
+                    Button { tab = destination } label: {
+                        Image(systemName: destination == .capture ? "slider.horizontal.3" : destination.symbol)
+                            .font(.system(size: 15))
+                            .foregroundStyle(ink.caption)
+                            .frame(width: 26, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name)
+                    .help(name)
+                }
+            }
+            if model.status != .idle {
+                Image(systemName: model.status.systemImageName)
+                    .foregroundStyle(statusDot)
+                    .accessibilityLabel(model.status.label)
+            }
+            if let error = model.lastError, tab == .record {
+                Button { tab = .system } label: {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(ink.warning)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(error)
+                .help(error)
             }
         }
         .padding(.leading, 82)
         .padding(.trailing, 18)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .overlay(alignment: .bottom) { ink.rule.frame(height: 1) }
+        .overlay(alignment: .bottom) { if tab != .record { ink.rule.frame(height: 1) } }
     }
 
     // MARK: – Content
-    private var content: some View {
+    private var settingsContent: some View {
         ScrollView {
             Group {
                 switch tab {
-                case .record:     recordTab
+                case .record:     EmptyView()
                 case .dictionary: dictionaryTab
                 case .history:    historyTab
                 case .capture:    captureTab
@@ -179,49 +208,62 @@ struct SettingsView: View {
     // MARK: – Tabs
 
     private var recordTab: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Record").font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                setupButton
-                    .buttonStyle(.plain)
-                    .foregroundStyle(ink.signal)
+        let blocked = model.status == .idle && !canStartRecording
+        let recording = model.status == .recording
+        let action = blocked ? "Set up access" : recording ? "Stop recording" : "Start recording"
+        let accent = recording ? Color(red: 1, green: 0.49, blue: 0.46) : ink.signal
+        return VStack(spacing: 18) {
+            Spacer(minLength: 12)
+            Button {
+                if blocked { (NSApp.delegate as? AppDelegate)?.resumeSetup() }
+                else if recording { model.stopRecording() }
+                else if model.status == .idle { model.startRecording() }
+            } label: {
+                Image(systemName: recording ? "stop.fill" : model.status == .transcribing ? "ellipsis" : "mic.fill")
+                    .font(.system(size: 36, weight: .medium))
+                    .foregroundStyle(scheme == .dark ? Color.black : .white)
+                    .frame(width: 92, height: 92)
+                    .background(accent, in: Circle())
+                    .contentShape(Circle())
             }
-            .padding(.bottom, 16)
-            if model.permissions.recordingBlock(for: model.config.recognitionBackend) != nil {
-                Text(permissionSummary)
-                    .font(.body)
-                    .foregroundStyle(ink.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 12)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HoldRecordButton(
-                        isRecording: model.status == .recording,
-                        canStart: canStartRecording,
-                        onPress: model.startRecording,
-                        onRelease: model.stopRecording
-                    )
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    Button {
-                        if model.status == .recording { model.stopRecording() }
-                        else if model.status == .idle { model.startRecording() }
-                    } label: {
-                        Text(model.status == .recording ? "Stop Recording" : "Start Recording")
-                            .font(.body.weight(.medium))
-                            .padding(.horizontal, 14)
-                            .frame(height: 44)
-                            .background(G.fill, in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(model.status == .transcribing)
+            .accessibilityLabel(model.status == .transcribing ? "Transcribing" : action)
+            .help(blocked ? permissionSummary : action)
+            if blocked {
+                setupButton.buttonStyle(.plain).foregroundStyle(ink.caption)
+            } else if let current = shortcut.effective {
+                Button { tab = .capture } label: {
+                    HStack(spacing: 5) {
+                        ForEach(Array(current.keys.split(separator: "+").enumerated()), id: \.offset) { _, key in
+                            Text(String(key))
+                                .font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 9)
+                                .frame(height: 26)
+                                .background(G.fill, in: RoundedRectangle(cornerRadius: 6))
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(model.status != .recording && !canStartRecording)
                 }
-                Text(model.config.deliveryDescription(trusted: model.permissions.accessibilityTrusted))
-                    .font(.callout).foregroundStyle(ink.caption)
+                .buttonStyle(.plain)
+                .foregroundStyle(ink.caption)
+                .help(current.instructions)
+                .accessibilityLabel("Edit shortcut. \(current.instructions)")
+            } else {
+                Button("Set shortcut") { tab = .capture }.buttonStyle(.plain)
             }
-            .padding(.bottom, 20)
+            Spacer(minLength: 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 40)
+    }
+
+    private var captureTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            tabTitle("Recording settings")
+            HoldRecordButton(isRecording: model.status == .recording, canStart: canStartRecording,
+                             onPress: model.startRecording, onRelease: model.stopRecording)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.bottom, 16)
             settingsSection {
                 SettingsShortcutEditor(keys: $workspace.draft.hotkey, mode: $workspace.draft.hotkeyMode,
                                        effective: shortcut.effective)
@@ -303,13 +345,10 @@ struct SettingsView: View {
             .padding(.top, 16)
             DisclosureGroup("Dictation statistics") { statsSummary }
                 .padding(.top, 16)
-        }
-    }
-
-    private var captureTab: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            tabTitle("Capture")
-            SettingsCaptureOptions(draft: $workspace.draft)
+            DisclosureGroup("Capture options") {
+                SettingsCaptureOptions(draft: $workspace.draft)
+            }
+            .padding(.top, 16)
         }
     }
 

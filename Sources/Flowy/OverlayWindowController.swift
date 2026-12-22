@@ -69,7 +69,6 @@ final class OverlayWindowController {
     private let panel: NSPanel
     private let model = OverlayModel()
     private var host: NSHostingView<OverlayPill>?
-    private var hideWorkItem: DispatchWorkItem?
 
     init() {
         panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -84,8 +83,6 @@ final class OverlayWindowController {
     }
 
     func prepare(_ state: RecordingHUD, availableWidth: CGFloat) -> NSPanel {
-        hideWorkItem?.cancel()
-        hideWorkItem = nil
         model.listening = state == .listening
         if state != .processing { model.level = 0 }
         let pill = OverlayPill(state: state, model: model, availableWidth: availableWidth)
@@ -106,17 +103,17 @@ final class OverlayWindowController {
     }
 
     func show(_ state: RecordingHUD) {
+        guard !state.terminal else {
+            model.listening = false
+            panel.orderOut(nil)
+            return
+        }
         guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
         let panel = prepare(state, availableWidth: frame.width - 24)
         let size = panel.frame.size
         panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 12))
         panel.orderFrontRegardless()
         panel.displayIfNeeded()
-        if state.terminal {
-            let item = DispatchWorkItem { [weak panel] in panel?.orderOut(nil) }
-            hideWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + (state.compact ? 1.5 : 5), execute: item)
-        }
     }
 
     func update(level: Double) {

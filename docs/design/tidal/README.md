@@ -2,11 +2,11 @@
 
 ## Native implementation
 
-These are offscreen AppKit/SwiftUI captures, not concept artwork. The passive recording HUD shows a microphone and level trace, then dots during processing and a checkmark for confirmed insertion. Unconfirmed delivery still displays recovery instructions. The decorative wave and its Gaussian texture stay on Welcome, not in Settings.
+These are offscreen AppKit/SwiftUI captures, not concept artwork. The recording HUD shows a microphone and level trace, then dots during processing. It disappears on every outcome, without a success, clipboard or error banner. Check the menu for errors or History for the latest recording. The decorative wave and its Gaussian texture stay on Welcome.
 
 [Welcome](native/Welcome.png) · [Recording settings](native/Record.png) · [Listening HUD](native/Listening.png)
 
-The Settings capture uses a private test home and an example shortcut. It shows a missing permission, not the permission status of your Mac. The HUD uses synthetic input. These images do not establish live recognition or editor insertion.
+Record has one central microphone. The toolbar opens History, Dictionary and recording settings. The Record capture uses a private test home with a missing permission, not the permission status of your Mac. The HUD uses synthetic input. These images do not establish live recognition or editor insertion.
 
 ## Original concept
 

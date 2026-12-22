@@ -61,6 +61,10 @@ final class Row7RecordingHUDNativeFixture: XCTestCase {
                     host.cacheDisplay(in: bounds, to: bitmap)
                     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                     try png.write(to: directory.appendingPathComponent("\(theme)-\(width)-\(index).png"), options: .withoutOverwriting)
+                    if state.terminal {
+                        controller.show(state)
+                        XCTAssertFalse(panel.isVisible, "Unexpected post-recording popup for \(state)")
+                    }
                 }
             }
         }
