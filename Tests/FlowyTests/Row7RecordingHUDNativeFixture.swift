@@ -43,6 +43,13 @@ final class Row7RecordingHUDNativeFixture: XCTestCase {
                     XCTAssertGreaterThan(bounds.width, 50)
                     XCTAssertLessThanOrEqual(bounds.width, CGFloat(width))
                     XCTAssertGreaterThanOrEqual(bounds.height, 28)
+                    switch state {
+                    case .starting, .listening, .processing, .delivery(.inserted), .cancelled(false), .preview:
+                        XCTAssertLessThanOrEqual(bounds.width, 100)
+                        XCTAssertLessThanOrEqual(bounds.height, 32)
+                    default:
+                        XCTAssertGreaterThan(bounds.height, 32)
+                    }
                     if width == 168, state == .delivery(.requested(copied: false)) {
                         XCTAssertGreaterThanOrEqual(bounds.height, 76)
                     }

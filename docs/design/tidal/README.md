@@ -2,7 +2,7 @@
 
 ## Native implementation
 
-These are offscreen AppKit/SwiftUI captures, not concept artwork. The recording HUD is a passive indicator, so it shows a microphone, status and level trace, not an interactive Stop button or simulated elapsed time. The new Welcome wave uses a cached Gaussian texture; neither the illustration nor its grain samples the microphone.
+These are offscreen AppKit/SwiftUI captures, not concept artwork. The passive recording HUD shows a microphone and level trace, then dots during processing and a checkmark for confirmed insertion. Unconfirmed delivery still displays recovery instructions. The decorative wave and its Gaussian texture stay on Welcome, not in Settings.
 
 [Welcome](native/Welcome.png) · [Recording settings](native/Record.png) · [Listening HUD](native/Listening.png)
 

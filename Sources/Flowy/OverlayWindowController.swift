@@ -53,6 +53,10 @@ enum RecordingHUD: Equatable {
         case .blocked, .preview, .recognitionFailed, .delivery, .cancelled: return true
         }
     }
+
+    var compact: Bool {
+        self == .preview || detail == nil
+    }
 }
 
 @MainActor
@@ -111,7 +115,7 @@ final class OverlayWindowController {
         if state.terminal {
             let item = DispatchWorkItem { [weak panel] in panel?.orderOut(nil) }
             hideWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + (state.detail == nil ? 1.5 : 5), execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (state.compact ? 1.5 : 5), execute: item)
         }
     }
 
@@ -140,7 +144,17 @@ private struct OverlayPill: View {
 
     var body: some View {
         Group {
-            if let detail = state.detail {
+            if state.compact {
+                surface(in: Capsule(style: .circular)) {
+                    signal
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: min(availableWidth, state == .listening && !reduceMotion ? 96 : 56),
+                               height: 30)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(state.title))
+                .accessibilityValue(Text(state.detail ?? ""))
+            } else if let detail = state.detail {
                 surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous)) {
                     VStack(alignment: .leading, spacing: FloweyDesign.Space.tight) {
                         Label(state.title, systemImage: state.status.symbol)
@@ -154,27 +168,29 @@ private struct OverlayPill: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(FloweyDesign.Space.inset)
                 }
-            } else {
-                surface(in: Capsule(style: .circular)) {
-                    HStack(spacing: FloweyDesign.Space.related) {
-                        Image(systemName: state == .listening ? "mic.fill" : state.status.symbol)
-                            .foregroundStyle(state == .listening ? ink.signal : ink.caption)
-                            .accessibilityHidden(true)
-                        Text(state.title)
-                        if !state.terminal && !reduceMotion {
-                            meter.accessibilityHidden(true)
-                        }
-                    }
-                    .font(Instrument.label)
-                    .padding(.horizontal, FloweyDesign.Space.inset)
-                    .frame(minHeight: 34)
-                    .frame(minWidth: state.terminal ? nil : min(154, availableWidth))
-                }
+                .accessibilityElement(children: .combine)
             }
         }
-        .frame(width: state.detail == nil ? nil : min(280, availableWidth))
+        .frame(width: state.compact ? nil : min(280, availableWidth))
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var signal: some View {
+        switch state {
+        case .listening:
+            HStack(spacing: 7) {
+                Image(systemName: "mic.fill").foregroundStyle(ink.signal)
+                if !reduceMotion { meter }
+            }
+        case .preview:
+            Image(systemName: "lock.fill").foregroundStyle(ink.signal)
+        case .delivery(.inserted):
+            Image(systemName: "checkmark").foregroundStyle(ink.signal)
+        case .cancelled:
+            Image(systemName: "xmark").foregroundStyle(ink.caption)
+        default:
+            Image(systemName: state.status.symbol).foregroundStyle(ink.caption)
+        }
     }
 
     private func surface<S: InsettableShape, Content: View>(in shape: S, content: () -> Content) -> some View {
@@ -186,13 +202,13 @@ private struct OverlayPill: View {
     }
 
     private var meter: some View {
-        let level = state == .listening && model.level.isFinite ? min(max(model.level, 0), 1) : 0
-        let colors = state == .listening && contrast != .increased && scheme == .dark
-            ? [Instrument.blue, ink.signal, Color.white, ink.signal] : [ink.caption, ink.caption]
+        let level = model.level.isFinite ? min(max(model.level, 0), 1) : 0
+        let colors = contrast != .increased && scheme == .dark
+            ? [Instrument.blue, ink.signal, Color.white, ink.signal] : [ink.signal, ink.signal]
         return FloweyDesign.Wave(level: level)
             .stroke(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing),
                     style: StrokeStyle(lineWidth: contrast == .increased ? 2 : 1.5, lineCap: .round))
-            .frame(width: min(64, max(28, availableWidth - 140)), height: 20)
-            .animation(.easeOut(duration: state == .processing ? 0.24 : 0.09), value: level)
+            .frame(width: 52, height: 16)
+            .animation(.easeOut(duration: 0.09), value: level)
     }
 }
