@@ -1,4 +1,29 @@
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const help = document.querySelectorAll('details');
+for (const item of help) {
+  item.addEventListener('toggle', () => {
+    if (!item.open) return;
+    const trigger = item.querySelector('summary').getBoundingClientRect();
+    const room = innerHeight - trigger.bottom;
+    item.classList.toggle('above', room < item.querySelector('p').offsetHeight + 12 && trigger.top > room);
+  });
+}
+function closeOutside(event) {
+  for (const item of help) {
+    if (!item.contains(event.target)) item.open = false;
+  }
+}
+document.addEventListener('click', closeOutside);
+document.addEventListener('focusin', closeOutside);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  for (const item of help) {
+    if (item.open) {
+      item.open = false;
+      item.querySelector('summary').focus({preventScroll:true});
+    }
+  }
+});
 const motion = document.querySelector('#motion');
 const animations = [];
 let stopped = false;
@@ -91,6 +116,18 @@ const screens = {
 const screenImage = document.querySelector('#screen');
 const targets = document.querySelector('#targets');
 const selector = document.querySelector('.choices');
+const explanation = document.querySelector('.explain');
+const descriptions = new Map();
+for (const [page, [, text]] of Object.entries(screens)) {
+  const panel = document.createElement('div');
+  const heading = document.createElement('h3');
+  const copy = document.createElement('p');
+  heading.textContent = page;
+  copy.textContent = text;
+  panel.append(heading, copy);
+  descriptions.set(page, panel);
+}
+explanation.replaceChildren(...descriptions.values());
 const subtargets = [];
 function hotspot(page, name, x, y, width, height) {
   const button = document.createElement('button');
@@ -114,9 +151,9 @@ function selectScreen(page) {
   const [file, description] = screens[page];
   if (screenImage.getAttribute('src') !== `assets/${file}`) screenImage.src = `assets/${file}`;
   screenImage.alt = `${page} preview. ${description}`;
-  document.querySelector('.expand').href = screenImage.src;
-  document.querySelector('.explain h3').textContent = page;
-  document.querySelector('.explain p').textContent = description;
+  for (const [name, panel] of descriptions) {
+    panel.setAttribute('aria-hidden', String(name !== page));
+  }
   for (const button of subtargets) button.hidden = page !== 'Library' && page !== 'Dictionary';
   for (const button of document.querySelectorAll('[data-page]')) {
     button.setAttribute('aria-pressed', String(button.dataset.page === page));
