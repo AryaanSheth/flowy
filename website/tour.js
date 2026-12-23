@@ -1,67 +1,85 @@
-const wave = document.querySelector('#tide');
-const lines = wave.querySelector('g');
-const toggle = document.querySelector('.motion');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-const strands = Array.from({length: 42}, (_, index) => {
-  const path = document.createElementNS(wave.namespaceURI, 'path');
-  path.setAttribute('stroke-opacity', String(0.14 + 0.76 * (1 - index / 42) ** 3));
-  path.setAttribute('stroke-width', index === 0 ? '1.8' : '0.85');
-  path.setAttribute('vector-effect', 'non-scaling-stroke');
-  return path;
-});
-lines.replaceChildren(...strands);
-
-function draw(time) {
-  strands.forEach((line, index) => {
-    const u = index / (strands.length - 1);
-    const rise = Math.sin(time + 3.1 * u);
-    const drift = 65 * Math.sin(time * 0.71 + 2 * u);
-    const left = 90 + 135 * u + 50 * rise;
-    const center = 302 - 58 * u + 23 * Math.cos(time + 4 * u);
-    const right = 85 + 165 * u + 58 * Math.cos(time * 0.82 + 4 * u);
-    line.setAttribute('d', `M-20 ${left + 65}
-      C${220 + drift} ${left - 245 * u} ${392 + drift} ${center + 175 * u} 780 ${center}
-      S${1290 + drift} ${right - 165 * u} 1620 ${right + 36 * rise}`);
-  });
-}
-
-let paused = false;
-let visible = true;
-let tick = 0;
-let frame = 0;
-let last = 0;
-function animate(now) {
-  if (now - last >= 30) {
-    tick += Math.min(60, now - last) / 2400;
-    draw(tick);
-    last = now;
-  }
-  frame = requestAnimationFrame(animate);
-}
+const motion = document.querySelector('#motion');
+const animations = [];
+let stopped = false;
 function updateMotion() {
-  cancelAnimationFrame(frame);
-  toggle.hidden = reduce.matches;
-  if (reduce.matches) draw(0);
-  else if (!paused && visible && !document.hidden) {
-    last = performance.now();
-    frame = requestAnimationFrame(animate);
-  }
+  const quiet = stopped || reduce.matches;
+  document.body.classList.toggle('still', quiet);
+  motion.hidden = reduce.matches;
+  motion.textContent = quiet ? 'Enable motion' : 'Reduce motion';
+  animations.forEach(refresh => refresh());
 }
-toggle.addEventListener('click', () => {
-  paused = !paused;
-  toggle.title = paused ? 'Play waves' : 'Pause waves';
-  toggle.setAttribute('aria-label', toggle.title);
-  toggle.querySelector('path').setAttribute('d', paused ? 'M4 2l10 6-10 6z' : 'M4 3h3v10H4zM9 3h3v10H9z');
+motion.addEventListener('click', () => {
+  stopped = !stopped;
   updateMotion();
 });
-draw(0);
 reduce.addEventListener('change', updateMotion);
-document.addEventListener('visibilitychange', updateMotion);
-new IntersectionObserver(([entry]) => {
-  visible = entry.isIntersecting;
-  updateMotion();
-}).observe(wave);
-updateMotion();
+const phrase = document.querySelector('#phrase');
+const title = document.querySelector('.note strong');
+const app = document.querySelector('.sample .bar span');
+const notes = [
+  [app.textContent, title.textContent, phrase.textContent],
+  ['Messages', 'Maya', 'I’m by the pier. Want me to grab you a coffee?'],
+  ['Reminders', 'Dinner tonight', 'Pick up fresh basil, two lemons and a loaf of sourdough.']
+];
+const envelope = [0, -0.18, 0.26, -0.62, 0.91, -1, 0.6, -0.28, 0.14, 0];
+function draw(path, level) {
+  const span = 50 / (envelope.length - 1);
+  let curve = 'M1 8';
+  let previous = 8;
+  for (let i = 1; i < envelope.length; i++) {
+    const x = 1 + span * i;
+    const mid = x - span / 2;
+    const y = 8 + envelope[i] * 7 * level;
+    curve += `C${mid} ${previous} ${mid} ${y} ${x} ${y}`;
+    previous = y;
+  }
+  path.setAttribute('d', curve);
+}
+
+function example(container, render) {
+  const path = container.querySelector('.meter path');
+  let frame, started, last, visible = false;
+  function tick(now) {
+    started ??= now;
+    if (last === undefined || now - last >= 30) {
+      const elapsed = now - started;
+      const speaking = render(elapsed);
+      const level = 0.64 + 0.22 * Math.sin(elapsed / 103) + 0.13 * Math.sin(elapsed / 47);
+      draw(path, speaking ? level : 0.22);
+      last = now;
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  function refresh() {
+    cancelAnimationFrame(frame);
+    if (stopped || reduce.matches) {
+      render(null);
+      draw(path, 0.8);
+    } else if (visible && !document.hidden) {
+      started = undefined;
+      last = undefined;
+      frame = requestAnimationFrame(tick);
+    }
+  }
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    refresh();
+  }).observe(container);
+  animations.push(refresh);
+  document.addEventListener('visibilitychange', refresh);
+}
+
+example(document.querySelector('.sample'), elapsed => {
+  const [name, heading, text] = notes[elapsed === null ? 0 : Math.floor(elapsed / 7400) % notes.length];
+  const progress = elapsed === null ? 1 : Math.min(1, elapsed % 7400 / 4200);
+  const words = text.split(' ');
+  const draft = words.slice(0, 1 + Math.floor(words.length * progress)).join(' ');
+  if (app.textContent !== name) app.textContent = name;
+  if (title.textContent !== heading) title.textContent = heading;
+  if (phrase.textContent !== draft) phrase.textContent = draft;
+  return progress < 1;
+});
 
 const screens = {
   Dictation: ['Dictation.png', document.querySelector('.explain p').textContent],
@@ -87,14 +105,14 @@ function hotspot(page, name, x, y, width, height) {
   return button;
 }
 ['Dictation', 'Library', 'AI', 'Settings'].forEach((page, index) => {
-  hotspot(page, `Show ${page}`, 12, 80 + index * 42, 148, 38);
+  hotspot(page, `Show ${page}`, 12, 84 + index * 42, 148, 38);
 });
-subtargets.push(hotspot('Library', 'Show History', 568, 34, 85, 35));
-subtargets.push(hotspot('Dictionary', 'Show Dictionary', 653, 34, 97, 35));
+subtargets.push(hotspot('Library', 'Show History', 588, 37, 69, 28));
+subtargets.push(hotspot('Dictionary', 'Show Dictionary', 659, 37, 88, 28));
 
 function selectScreen(page) {
   const [file, description] = screens[page];
-  screenImage.src = `assets/${file}`;
+  if (screenImage.getAttribute('src') !== `assets/${file}`) screenImage.src = `assets/${file}`;
   screenImage.alt = `${page} preview. ${description}`;
   document.querySelector('.expand').href = screenImage.src;
   document.querySelector('.explain h3').textContent = page;
@@ -111,9 +129,26 @@ for (const group of [targets, selector]) {
   });
 }
 selectScreen('Dictation');
-const movie = document.querySelector('video');
-document.querySelector('.watch').addEventListener('click', event => {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  movie.focus({preventScroll:true});
-  movie.play().catch(() => movie.focus());
+selector.hidden = false;
+const spoken = document.querySelector('.spoken');
+const parts = document.querySelectorAll('.draft span');
+const cues = [
+  [0, 3000, 'Hi Maya comma new paragraph'],
+  [3000, 7300, 'Let’s meet at the studio at three period'],
+  [7300, 11300, 'I’ll bring the first two sketches period']
+].map(([start, end, speech], i) => ({
+  start, end, speech, part: parts[i], words: parts[i].textContent.match(/\s*\S+/g)
+}));
+example(document.querySelector('.mail'), elapsed => {
+  const time = elapsed === null ? 11300 : elapsed % 14000;
+  let quote = '';
+  for (const {start, end, speech, part, words} of cues) {
+    const count = time < start ? 0 : 1 + Math.floor(words.length * (time - start) / (end - start));
+    const text = words.slice(0, count).join('');
+    if (part.textContent !== text) part.textContent = text;
+    if (time >= start) quote = `“${speech}”`;
+  }
+  if (spoken.textContent !== quote) spoken.textContent = quote;
+  return time < 11300;
 });
+updateMotion();
